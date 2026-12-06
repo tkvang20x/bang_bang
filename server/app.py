@@ -201,6 +201,19 @@ class Handler(SimpleHTTPRequestHandler):
         if path.startswith('/api/admin/'):
             import admin_buff
             return admin_buff.handle(self)
+        if path == '/api/bots/trial':
+            session = STORE.session_from_cookie(self._cookie())
+            if not session:
+                return self._json(401,dict(success=False,message='Đăng nhập lại để thử tank.'))
+            from bot_setup import arm_trial
+            try:
+                import characters
+                from storage import for_profile
+                with for_profile(characters.for_username(session['username'])):
+                    setup = arm_trial(self._read_json().get('level'))
+                return self._json(200,dict(success=True,setup=setup))
+            except ValueError as exc:
+                return self._json(400,dict(success=False,message=str(exc)))
         if path in ('/api/bots/get','/api/bots/save'):
             session = STORE.session_from_cookie(self._cookie())
             if not session:

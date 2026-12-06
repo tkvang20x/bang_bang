@@ -80,11 +80,11 @@ class CowObject(TankActions):
                 packets+=self.sync_herders([],now)+self.remove_buff(50315,now)
                 self.hp=D(0);self.cow_speed=0;self.respawn_at=now+3000
                 packets.append(scene(removed=(struct.pack('<I',self.id),)))
-                from pk_rules import score_packets,finish
+                from pk_rules import score_packets,finish,PK_SCORE_LIMIT
                 camp=self.info['barn_camp']
                 self.arena.pk['scores'][camp]+=1
                 packets+=score_packets(self.arena)
-                if self.arena.pk['scores'][camp]>=25:packets+=finish(self.arena,now)
+                if self.arena.pk['scores'][camp]>=PK_SCORE_LIMIT:packets+=finish(self.arena,now)
                 return packets
         pos=self.position_at(now)
         herders=[a for a in self.arena.actors.values() if eligible(a,now)

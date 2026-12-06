@@ -104,9 +104,9 @@ def tick(arena,now):
         quest['announced']=True
         packets.append(notice(f'Thử thách 90s: phe {"xanh" if quest["hunter"]==1 else "đỏ"} hạ 2 Tù Trưởng địch; phe kia bảo vệ. Bên hoàn thành +3 điểm.'))
     if not quest['finished'] and now>=quest['quest_due_at']:
-        from pk_rules import score_packets,finish
+        from pk_rules import score_packets,finish,PK_SCORE_LIMIT
         packets+=reward_quest(arena,3-quest['hunter'])+score_packets(arena)
-        if max(arena.pk['scores'].values())>=25:
+        if max(arena.pk['scores'].values())>=PK_SCORE_LIMIT:
             return packets+finish(arena,now)
     from map_objects import air_drop_tick
     packets+=air_drop_tick(arena,now)

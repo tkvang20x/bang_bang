@@ -25,12 +25,19 @@ export const isBattleMode=mode=>BATTLE_MAPS.some(row=>row.mode===mode);
 // map7 and ranked map7 must retain their capture-point labels and clock.
 export const isPracticeRoom=room=>Number(room?.mapId)===7&&Number(room?.roomType)===2
   &&room?.name==='Phòng test tank - Việt Dã';
+// Garage "Thử tank" room (server bot_setup TRIAL_ROOM_NAME / pk_rules TRIAL_SECONDS).
+export const TRIAL_ROOM_NAME='Thử tank - Dắt Bò',TRIAL_SECONDS=300;
+export const isTrialRoom=room=>Number(room?.mapId)===20&&Number(room?.roomType)===2&&room?.name===TRIAL_ROOM_NAME;
+// Kill/delivery score that ends a PK match (server pk_rules.PK_SCORE_LIMIT).
+export const PK_SCORE_LIMIT=50;
 export const battleMapName=(id,room=null)=>Number(id)===7&&isPracticeRoom(room)?PRACTICE_MAP.name
+  :Number(id)===20&&isTrialRoom(room)?'Dắt Bò · Thử tank'
   :Number(id)===WORLD_BOSS_MAP?'Cứ địa Lunar · Boss Thế Giới'
   :isPveMap(id)?room?.name||`PvE · Màn ${Number(id)}`:BATTLE_MAPS.find(row=>row.mapId===Number(id))?.name||pkMapName(id);
 export const battleObjectiveText=(id,room=null)=>{
   if(Number(id)===WORLD_BOSS_MAP)return 'Boss Thế Giới · HP chung toàn server · Hồi sinh 5 giây · Thu 8 năng lượng để thay kỹ năng E';
   if(Number(id)===7&&isPracticeRoom(room))return 'Luyện chiêu · 5 tank Lv6 · Hồi sinh sau 5 giây · Không giới hạn giờ';
+  if(Number(id)===20&&isTrialRoom(room))return 'Thử tank · 1 bot · 5 phút · Thoát bất cứ lúc nào';
   if(isPveMap(id))return 'PvE đơn · 3 mạng · 15 phút · Hoàn thành mục tiêu của màn';
   if(isDeathMap(id))return 'Một mạng mỗi vòng · Thắng 2 vòng';
   const row=OBJECTIVE_MAPS.find(row=>row.mapId===Number(id));

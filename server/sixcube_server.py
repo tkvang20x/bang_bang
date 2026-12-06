@@ -70,6 +70,8 @@ if sys.stderr and hasattr(sys.stderr, "reconfigure"):
 ROOT = Path(__file__).resolve().parents[1]
 LOG_DIR = ROOT / "data" / "packet_log"
 LISTEN_PORT = 49119
+# Live solo PK/bot combat snapshot interval (see live_checkpoint).
+LIVE_CHECKPOINT_SECONDS = 2.0
 
 # Global template frames from captured session entering lobby
 GATE_TEMPLATES: list[bytes] = []
@@ -590,6 +592,25 @@ def _client_handler(conn: socket.socket, addr) -> None:
     boss_metadata = False  # Valid C60002 v1 opt-in only; reset each GATE session.
     boss_notice_at = 0
     boss_notice_state = None
+    last_live_save = 0.0
+
+    def live_checkpoint():
+        """Throttled save for live solo PK/bot combat (incl. the garage trial).
+
+        A full arena snapshot + commit every 20ms tick/input stalled every
+        other player's thread. Results, exits and disconnects still call
+        checkpoint() directly; PvE and the shared world boss stay per-tick.
+        """
+        nonlocal last_live_save
+        battle = session_state['battle']
+        arena = battle.get('actions') if battle else None
+        now = time.monotonic()
+        if (arena is not None and arena.pk and not arena.pk['finished']
+                and arena.geometry.id not in PVE_MAPS and arena.geometry.id != world_boss_store.MAP
+                and now - last_live_save < LIVE_CHECKPOINT_SECONDS):
+            return
+        checkpoint()
+        last_live_save = now
 
     def checkpoint():
         nonlocal saved_arena
@@ -665,7 +686,7 @@ def _client_handler(conn: socket.socket, addr) -> None:
         battle = session_state["battle"]
         if battle and battle.get("entered") and battle.get("actions"):
             packets = battle["actions"].tick()
-            checkpoint()
+            live_checkpoint()
             send_actions(packets)
 
     def deliver_boss_rewards():
@@ -1740,9 +1761,9 @@ def _client_handler(conn: socket.socket, addr) -> None:
                         battle = session_state["battle"]
                         if battle and battle.get("entered") and battle.get("actions"):
                             packets = battle["actions"].handle(mid,payload)
-                            checkpoint()
+                            live_checkpoint()
                             send_actions(packets)
-                            continue  # Already committed before the combat reply.
+                            continue  # Saved at most every LIVE_CHECKPOINT_SECONDS mid-combat.
 
                     elif mid in (509, 512, 613):
                         # Original RequestExitBattle / RequestSurrenderVotation.
@@ -1839,7 +1860,7 @@ def _client_handler(conn: socket.socket, addr) -> None:
                         # Chat heartbeat ping - just keep alive
                         pass
 
-                checkpoint()
+                live_checkpoint()
 
     except Exception as exc:
         _record_error(addr,role,exc)

@@ -644,6 +644,11 @@ def handle_websocket(handler, *, session, store):
     finally:
         handler.protocol_version = previous
     handler.close_connection = True
+    # Small game frames must not wait for Nagle + the browser's delayed ACK.
+    try:
+        handler.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
     handler.connection.settimeout(CLIENT_IDLE_TIMEOUT)
     write_lock = threading.Lock()
     closed = threading.Event()

@@ -26,8 +26,8 @@ import {NativeCannonPresentation, remoteIronmanTimingAngle} from './m72_cannon_p
 import {nativeHaloBuffVector, nativeHaloSample} from './m83_battle_halo.js';
 import {BattleRenderRecovery, battleReloadUrl} from './m84_battle_recovery.js';
 import {M86Postmatch} from './m86_postmatch.js';
-import {portalFrame} from './m89_pk_maps.js';
-import {battleMapName as pkMapName,battleObjectiveText as pkObjectiveText,isPracticeRoom} from './m810_modes.js';
+import {portalFrame,isPKMap} from './m89_pk_maps.js';
+import {battleMapName as pkMapName,battleObjectiveText as pkObjectiveText,isPracticeRoom,isTrialRoom,TRIAL_SECONDS,PK_SCORE_LIMIT} from './m810_modes.js';
 import {drawNativeFlags} from './m810_objectives.js';
 import {drawNativeTargeting} from './m810_targeting.js';
 import {drawCompanion} from './m81314_companion_render.js';
@@ -1247,12 +1247,13 @@ export class BattleView {
     if (this.roboActive) {
       const input = this.input.snapshot(), clock = serverTimeAt(state, now);
       const room=this.client.state.play.room,practice=Number(state.mapId)===7&&isPracticeRoom(room);
+      const trial=Number(state.mapId)===20&&isTrialRoom(room);
       const remaining = clock && state.startedAt != null ? Math.max(0,
-        ([30,40].includes(Number(state.mapId))?150:Number(this.prepared.map.raw.iTime)) - (Number(clock) / 1000 - state.startedAt)) : null;
+        (trial?TRIAL_SECONDS:[30,40].includes(Number(state.mapId))?150:Number(this.prepared.map.raw.iTime)) - (Number(clock) / 1000 - state.startedAt)) : null;
       this.roboHud.update({state, catalog: this.prepared.catalog, hudCatalog: this.prepared.roboHudCatalog,
         now, selectedSlot:input.selectedSlot, keyBindings:this.input.inputOptions?.mapping, connected: this.client.state.phase === 'ready', spectator: this.spectator.snapshot(),
         killFeed: this.effects.feed, pingMs: this.client.state.latencyMs,
-        practiceMode: practice, remainingSeconds: practice?null:['result','draw'].includes(state.deathRound?.phase)?0:remaining, serverTimeMs:clock, targetScore: practice?null:Number(this.prepared.map.raw.iWinParam),
+        practiceMode: practice, remainingSeconds: practice?null:['result','draw'].includes(state.deathRound?.phase)?0:remaining, serverTimeMs:clock, targetScore: practice||trial?null:isPKMap(state.mapId)?PK_SCORE_LIMIT:Number(this.prepared.map.raw.iWinParam),
         mapTitle: pkMapName(state.mapId,room), objectiveText: pkObjectiveText(state.mapId,room),
         message: this.messageAt != null && now - this.messageAt < 2500 ? $('battle-input-message').textContent
           : state.mapNotice && now - state.mapNotice.receivedAt < 8000 ? state.mapNotice.text : '',

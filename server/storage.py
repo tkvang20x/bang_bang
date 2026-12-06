@@ -17,7 +17,7 @@ _profile = ContextVar('bangbang_profile', default=PROFILE_ID)
 # Old keys remain valid for Vua36; other characters get independent records.
 PERSONAL_SETTINGS = frozenset(('inventory', 'cosmetic_shop_profile', 'crystal_profile',
                                'pk_bot_setup', 'guild_skills', 'booster_profile', 'pve_progress',
-                               'pve_stamina'))
+                               'pve_stamina', 'pk_tank_trial'))
 
 
 def profile_id():
@@ -63,6 +63,9 @@ def connection(path=None, *, write=False):
     db.row_factory = sqlite3.Row
     try:
         db.execute('PRAGMA foreign_keys=ON')
+        # WAL + NORMAL: no corruption on a crash; only an OS crash/power loss
+        # can drop the last few commits. FULL fsynced every commit (~14x slower).
+        db.execute('PRAGMA synchronous=NORMAL')
         if db.execute('PRAGMA user_version').fetchone()[0] != SCHEMA_VERSION:
             raise RuntimeError('Unsupported SQLite schema; run tools/migrate_sqlite.py first')
         if write:
@@ -131,8 +134,8 @@ def save_world(state, arena_snapshot, *, db=None, before_write=None):
     clean = {k: v for k, v in state.items() if k != 'battle'}
     battle = state.get('battle')
     clean['battle'] = {k: v for k, v in battle.items() if k != 'actions'} if battle else None
-    # The GATE thread reuses one connection, but each snapshot is still its own
-    # durable transaction. No async queue, reduced synchronous mode or save gap.
+    # The GATE thread reuses one connection; each snapshot is its own
+    # transaction (synchronous=NORMAL, see connection()). No async queue.
     try:
         db.execute('BEGIN IMMEDIATE')
         result = before_write(db) if before_write else None

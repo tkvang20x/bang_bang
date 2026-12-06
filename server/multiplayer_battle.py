@@ -1,9 +1,11 @@
 """One authoritative native arena per shared room (M37).
 
 GATE threads own their sockets. This worker owns every shared arena and its
-SQLite connection; commands are serialized, snapshots commit before fanout,
-and native actor IDs stay stable for every recipient. No socket or SQLite
-connection crosses a thread boundary. A disconnected last player pauses the
+SQLite connection; commands are serialized and native actor IDs stay stable for
+every recipient. Live combat ticks fan out immediately; the room checkpoint
+is written every CHECKPOINT_SECONDS and always before a result/settlement (a
+restart never resumes a shared match, so per-tick snapshots only cost
+latency). No socket or SQLite connection crosses a thread boundary. A disconnected last player pauses the
 room's clock; reconnect attaches to the same arena rather than cloning it.
 """
 from collections import deque, OrderedDict
@@ -25,6 +27,9 @@ TICK_SECONDS = .02
 LOADING_TIMEOUT = 20.0
 DISCONNECT_GRACE = 120.0
 QUEUE_BYTES = 4 * 1024 * 1024
+# Periodic live-combat checkpoint. Settlement, joins, leaves and phase changes
+# still commit before their packets are published.
+CHECKPOINT_SECONDS = 5.0
 DDL = ('CREATE TABLE IF NOT EXISTS multiplayer_matches ('
        'room_id INTEGER PRIMARY KEY,match_uuid TEXT UNIQUE NOT NULL,phase TEXT NOT NULL,'
        'state TEXT NOT NULL,arena TEXT,updated_ms INTEGER NOT NULL)')
@@ -136,6 +141,7 @@ class Match:
     inputs: deque = field(default_factory=deque)
     world_json: dict = field(default_factory=dict)
     clock_remainder: float = 0.0
+    persisted_at: float = 0.0
 
     @property
     def queue_bytes(self):
@@ -226,15 +232,26 @@ class BattleService:
                                     log.exception('Shared room %s checkpoint/tick failed',match.room_id)
                                 match.error = str(exc)
                                 self._publish_status(match)
-                        if dirty:
+                        durable=[m for m in dirty if self._checkpoint_due(m,now)]
+                        if durable:
                             try:
-                                self._persist_many(dirty)
-                                for match in dirty:self._publish_committed(match)
+                                self._persist_many(durable)
+                                for match in durable:self._publish_committed(match)
                             except Exception as exc:
-                                for match in dirty:
+                                for match in durable:
                                     if not match.error:log.exception('Shared room batch checkpoint failed')
                                     match.error=str(exc)
                                     self._publish_status(match)
+                        durable_ids={id(m) for m in durable}
+                        for match in dirty:
+                            if id(match) in durable_ids:continue
+                            # Ordinary combat ticks: publish now, checkpoint later.
+                            try:
+                                self._publish_committed(match);match.dirty=False
+                            except Exception as exc:
+                                if not match.error:log.exception('Shared room %s publish failed',match.room_id)
+                                match.error=str(exc)
+                                self._publish_status(match)
                         for match in tuple(self.matches.values()):
                             if not match.error and not match.dirty:
                                 try:self._flush_resyncs(match)
@@ -323,7 +340,7 @@ class BattleService:
         room.update(room_id=room_id,room_type=9 if config.get('ranked',room.get('ranked')) else 2,
                     max_num=10,multiplayer=True)
         room['ranked']=room['room_type']==9
-        if room.get('map_id') not in BOT_MAPS or room.get('tank_test'):
+        if room.get('map_id') not in BOT_MAPS or room.get('tank_test') or room.get('tank_trial'):
             raise ValueError('Bản đồ này chưa hỗ trợ phòng nhiều người.')
         states,objects,occupied,camps={}, {}, set(), {1:0,2:0}
         for ident,original in human_states.items():
@@ -663,6 +680,12 @@ class BattleService:
             self.matches.pop(match.room_id,None)
         return match.dirty
 
+    def _checkpoint_due(self,match,now):
+        """Commit before a result, otherwise at most every CHECKPOINT_SECONDS."""
+        if match.arena.pk and match.arena.pk['finished'] and not match.state['battle'].get('completed_recorded'):
+            return True
+        return now-match.persisted_at>=CHECKPOINT_SECONDS
+
     def _persist(self,match):
         self._persist_many([match])
 
@@ -708,7 +731,7 @@ class BattleService:
                 for ident,state in settled.items():
                     match.states[ident].clear();match.states[ident].update(state)
                 match.state['battle'].update(completed_recorded=True,rank_result=merged)
-            match.phase=phase;match.dirty=False
+            match.phase=phase;match.dirty=False;match.persisted_at=time.monotonic()
             if phase=='finished' and not match.finished_at:match.finished_at=time.monotonic()
             self._publish_status(match)
 

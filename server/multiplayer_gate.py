@@ -289,7 +289,8 @@ class MultiplayerGate:
 
     def _create(self, payload=None):
         self._refresh_profile()
-        setup = bot_setup.load_setup(self.db)
+        # An armed garage trial (test_cow) also takes the solo legacy path.
+        setup = bot_setup.room_setup(self.db)
         if setup['mode'].startswith('test'):
             return False
         s = clean_state(self.state)

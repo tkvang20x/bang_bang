@@ -389,6 +389,14 @@ export class M8Garage {
     else stage.append(positioned(this.nativeButton('garage.setPrimary', 'Đặt làm tank xuất chiến',
       () => this.perform(() => this.client.setPrimaryTank(tank.uuid), 'Đã đổi tank xuất chiến.'),
       { disabled: !this.canMutate(), testId: 'garage-primary' }), 467, 371.5));
+    // Solo trial on Dắt Bò vs one bot of the same level, 5 minutes, leave any time.
+    const trialReady=this.canMutate()&&this.snapshot?.play?.phase==='lobby'&&tank.containerType===0;
+    const trial=actionButton('Thử tank',()=>this.perform(()=>this.client.startTankTrial(tank.tankId,tank.level),
+      'Đang vào phòng thử tank…'),{disabled:!trialReady,className:'primary m8-garage-trial',testId:'garage-trial',
+      title:tank.containerType===0?'Vào map Dắt Bò với tank này và 1 bot cùng cấp trong 5 phút; thoát bất cứ lúc nào.'
+        :'Chỉ thử được tank sở hữu vĩnh viễn.'});
+    Object.assign(trial.style,{width:'72px',minHeight:'0',height:'34px',padding:'0',fontSize:'13px',whiteSpace:'nowrap'});
+    stage.append(positioned(trial,618,362));
 
     garageSkillDisplay(this.catalog,tank).forEach((skill, index) => {
       const x = [415, 475, 534][index], y = index === 0 ? 409 : 410;

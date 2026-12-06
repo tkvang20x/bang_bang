@@ -1,6 +1,7 @@
 """Next-match settings, separate from the active room's durable snapshot."""
 import json
 import random
+import time
 import bot_cosmetics
 import bot_loadouts
 
@@ -40,6 +41,13 @@ PK_MAPS=(1,4,17,18,19,20,21,34,35,36)
 BOT_MAPS=(70,30,40,7,9,10,12,14,37,50,169,170,*PK_MAPS)
 MODE_MAPS={'escort_bomb':70,'death_city':40,'death_mine':30,'base_polar':169,'base_ruins':14,'base_mineral':12,'base_town':50,'pk_mine':36,'pk_fortress':35,'pk_polar':34,'pk_lightning':21,'pk_fastfood':17,'pk_snow':4,'pk_maya':1,'occupy_quicksand':170,'occupy_military':37,'occupy_freight':10,'occupy_tomb':9,'occupy_desert':7,'pk_robo':19,'pk_cow':20,'pk_totem':18,'test':101}
 MODE_MAPS['test_desert']=7
+# Garage "Thử tank": map20 (Dắt Bò), the player alone against one normal bot
+# for pk_rules.TRIAL_SECONDS. It is armed once from the garage and consumed by
+# the next room creation, so the saved next-match setup is never replaced.
+MODE_MAPS['test_cow']=20
+TRIAL_SETTING='pk_tank_trial'
+TRIAL_ROOM_NAME='Thử tank - Dắt Bò'
+TRIAL_ARM_SECONDS=60
 # Clear ground on the east side of map 7, 180px minimum spacing. These are
 # room-specific positions; the original map spawns/terrain stay unchanged.
 TEST_DESERT_TANKS=(10000019,10000003,10000034,10000042,10000044)
@@ -74,6 +82,9 @@ def validate_setup(value):
         out[flag]=value_flag
     if out['mode']=='test_desert':
         out.update(allies=[],enemies=[6]*5)
+    if out['mode']=='test_cow':
+        out.update(allies=[],enemies=out['enemies'][:1] or [5],bot_ai='legacy',
+                   bot_ai_allies='legacy',bot_ai_enemies='legacy')
     return out
 
 
@@ -85,7 +96,48 @@ def load_setup(db=None):
     return validate_setup(json.loads(row[0])) if row else default_setup()
 
 
+def arm_trial(level):
+    """Arm one garage tank trial; the next created room consumes it."""
+    if type(level) is not int or not 1<=level<=6:
+        raise ValueError('Cấp bot thử tank phải từ 1 đến 6.')
+    with connection(write=True) as db:
+        db.execute('INSERT INTO settings(name,value) VALUES (?,?) '
+                   'ON CONFLICT(name) DO UPDATE SET value=excluded.value',
+                   (setting_key(TRIAL_SETTING),json.dumps(dict(level=level,armed=time.time()))))
+    return trial_setup(level)
+
+
+def trial_setup(level):
+    return validate_setup(dict(default_setup(),mode='test_cow',allies=[],enemies=[level]))
+
+
+def pending_trial(db):
+    """The armed trial setup, or None. Stale arms (>60s) are ignored."""
+    row = db.execute('SELECT value FROM settings WHERE name=?',(setting_key(TRIAL_SETTING),)).fetchone()
+    if not row:
+        return None
+    try:
+        value=json.loads(row[0])
+        if time.time()-float(value['armed'])>TRIAL_ARM_SECONDS:
+            return None
+        return trial_setup(value['level'])
+    except (ValueError,KeyError,TypeError):
+        return None
+
+
+def clear_trial():
+    with connection(write=True) as db:
+        db.execute('DELETE FROM settings WHERE name=?',(setting_key(TRIAL_SETTING),))
+
+
+def room_setup(db):
+    """Setup for the next created room: an armed trial wins once."""
+    return pending_trial(db) or load_setup(db)
+
+
 def save_setup(value):
+    if isinstance(value,dict) and value.get('mode')=='test_cow':
+        raise ValueError('Phòng thử tank chỉ mở từ mục Tank.')
     value = validate_setup(value)
     with connection(write=True) as db:
         db.execute('INSERT INTO settings(name,value) VALUES (?,?) '
@@ -158,7 +210,7 @@ def room_fields(mode):
     Shared by room creation and the in-room map change, so both produce the
     same room. The tank-test room is creation-only and is not accepted here.
     """
-    if mode not in MODE_MAPS or mode == 'test_desert' or MODE_MAPS[mode] not in BOT_MAPS:
+    if mode not in MODE_MAPS or mode in ('test_desert','test_cow') or MODE_MAPS[mode] not in BOT_MAPS:
         raise ValueError('Chế độ/bản đồ không hợp lệ cho phòng chơi.')
     map_id = MODE_MAPS[mode]
     if map_id in (7,9,10,37,170):
@@ -175,22 +227,28 @@ def room_fields(mode):
         return dict(map_id=map_id,mode=1,room_type=2,name=f'Phá nhà {title} - 15 phút')
     title={'pk_mine':'Khu Mỏ Phóng Xạ','pk_fortress':'Pháo Đài Không Gian','pk_polar':'Tiền Đồn Cực Địa','pk_lightning':'Điện Chớp Sấm Rền','pk_fastfood':'Quán Ăn Vui Vẻ','pk_snow':'Băng Thiên Tuyết Địa','pk_maya':'Lời Tiên Tri Maya','pk_robo':'Robo','pk_cow':'Dắt bò','pk_totem':'Vật Tổ'}[mode]
     duration='3 phút 30 giây' if mode in ('pk_totem','pk_polar') else '4 phút'
-    return dict(map_id=map_id,mode=3,room_type=2,name=f'PK {title} - 25 điểm / {duration}')
+    return dict(map_id=map_id,mode=3,room_type=2,name=f'PK {title} - 50 điểm / {duration}')
 
 
 def room_auto_names():
     """Every default room name, to tell them apart from a custom one."""
     return {room_fields(mode)['name'] for mode in MODE_MAPS
-            if mode != 'test_desert' and MODE_MAPS[mode] in BOT_MAPS}
+            if mode not in ('test_desert','test_cow') and MODE_MAPS[mode] in BOT_MAPS}
 
 
 def configure_room(state, db, *, setup=None, rng=None):
     """Apply web choices only when creating a room, never to an active match."""
-    setup=load_setup(db) if setup is None else validate_setup(setup)
+    if setup is None:
+        setup=room_setup(db)
+        if setup['mode']=='test_cow':
+            clear_trial()
+    else:
+        setup=validate_setup(setup)
     room=state['room']
     room['quanvu_execute_hint']=setup['quanvu_execute_hint']
     room.update({key:setup[key] for key in ('bot_guild','bot_crystals','bot_military')})
     room['tank_test']=setup['mode']=='test_desert'
+    room['tank_trial']=setup['mode']=='test_cow'
     camp=int(room.get('camp',1))
     if not room['tank_test']:
         room['bot_ai_camps']={str(camp):setup['bot_ai_allies'],str(3-camp):setup['bot_ai_enemies']}
@@ -203,6 +261,8 @@ def configure_room(state, db, *, setup=None, rng=None):
     if MODE_MAPS[setup['mode']] in BOT_MAPS:
         if room['tank_test']:
             room.update(map_id=7,mode=2,room_type=2,name='Phòng test tank - Việt Dã')
+        elif room['tank_trial']:
+            room.update(map_id=20,mode=3,room_type=2,name=TRIAL_ROOM_NAME)
         else:
             room.update(room_fields(setup['mode']))
         state['bots']=make_roster(setup,rng=rng,player_tank=state['tank_id'])

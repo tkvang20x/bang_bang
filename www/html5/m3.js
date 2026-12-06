@@ -277,6 +277,26 @@ export class M3Connection extends LobbyConnection {
       encodeCreateRoom({name: 'Phòng PK HTML5'}), p => p.type === 'roomEntered', 'xác nhận tạo phòng'));
   }
 
+  /** Garage "Thử tank": one-shot solo room on map20 vs one bot, 5 minutes.
+   * The server consumes the armed trial at room creation; the saved next-match
+   * bot setup is untouched. Then run the normal start → select → confirm flow. */
+  async startTankTrial(tankId, level) {
+    if (this.state.phase !== 'ready' || this.state.play.phase !== 'lobby')
+      throw new Error('Hãy về sảnh trước khi thử tank.');
+    if (this.state.play.busy) throw new Error('Đang chờ server xác nhận thao tác trước.');
+    const owned = this.state.tanks.find(tank => tank.tankId === tankId && tank.containerType === 0);
+    if (!owned) throw new Error('Chỉ thử được tank đang sở hữu vĩnh viễn.');
+    const result = await webRequest('/api/bots/trial', {level: Math.min(6, Math.max(1, Number(level) || 1))});
+    if (!result.success) throw new Error(result.message || 'Server không mở được phòng thử tank.');
+    await this.createRoom();
+    if (this.state.play.phase !== 'room') return null;
+    await this.startMatch();
+    if (this.state.play.phase !== 'selecting') return null;
+    if (this.state.play.selection?.selectedTankId !== tankId) await this.selectTank(tankId);
+    if (this.state.play.phase === 'selecting') await this.confirmTank();
+    return true;
+  }
+
   joinRoom(roomId) {
     return this.action('join', ['lobby'], gate => {
       const room = this.state.play.rooms.find(room => room.roomId === roomId);
