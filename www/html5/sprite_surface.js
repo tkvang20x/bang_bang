@@ -48,7 +48,7 @@ export class SpriteSurface {
       });
       canvas.addEventListener('webglcontextrestored', () => {
         try {
-          this.textures.clear(); this.textureBytes = 0; this.initializeGL();
+          this.textures.clear(); this.textureBytes = 0; this.warmQueue?.clear(); this.initializeGL();
           this.lost = false; this.restoreError = null; this.readDriverInfo();
           this.resize(this.width, this.height, this.pixelRatio || 1);
         } catch {
@@ -195,6 +195,32 @@ export class SpriteSurface {
     return value;
   }
 
+  /** A page decoded mid-battle (skill/bullet atlas) is uploaded from the
+   * frame loop within a small time budget, never at its first draw. */
+  queueWarm(image, maxBytes = 384 * 1024 * 1024) {
+    if (!this.gl || this.lost || !image || this.textures.has(image)) return;
+    const size = (image.naturalWidth || image.width) * (image.naturalHeight || image.height) * 4;
+    if (!(size > 0) || this.textureBytes + size > maxBytes) return;
+    (this.warmQueue ??= new Set()).add(image);
+  }
+
+  forgetWarm(image) { this.warmQueue?.delete(image); }
+
+  /** Upload queued pages until budgetMs is spent (at least one per call). */
+  warmQueued(budgetMs = 3) {
+    const queue = this.warmQueue;
+    if (!queue?.size || !this.gl || this.lost) return 0;
+    const begun = performance.now(); let count = 0;
+    for (const image of queue) {
+      queue.delete(image);
+      if (this.textures.has(image)) continue;
+      try { this.texture(image, {warm: true}); count += 1; }
+      catch { /* oversize page: the draw path reports it as before */ }
+      if (performance.now() - begun >= budgetMs) break;
+    }
+    return count;
+  }
+
   async prepareTextures(urls,images,{current=()=>true,progress=()=>{},
     maxBytes=384*1024*1024,batchMs=4}={}) {
     // Only already verified/decoded pages belonging to this roster/map. This
@@ -298,10 +324,11 @@ export class SpriteSurface {
     this.colorFilters?.dispose();
     if (!this.gl) return;
     for (const texture of this.textures.values()) this.gl.deleteTexture(texture);
-    this.textures.clear(); this.textureBytes = 0;
+    this.textures.clear(); this.textureBytes = 0; this.warmQueue?.clear();
   }
 
   releaseTexture(image) {
+    this.forgetWarm(image);
     const texture = this.textures.get(image);
     if (!texture || !this.gl) return;
     this.gl.deleteTexture(texture); this.textures.delete(image);

@@ -393,9 +393,11 @@ export class BattleEffects {
       const x = flight ? flight.from.x + (flight.to.x - flight.from.x) * fraction : effect.x;
       const y = flight ? flight.from.y + (flight.to.y - flight.from.y) * fraction : effect.y;
       const drawn = drawSequence(effect.sequence, sample.index, x, y,
-        effect.rotation, 1, {autoCenter: effect.autoCenter});
+        effect.rotation, 1, {autoCenter: effect.autoCenter, fallbackIndex: effect.lastFrame});
       if (drawn) {
-        effect.firstDrawAt ??= now; effect.framesDrawn += 1; effect.lastFrame = sample.index;
+        // 'held' = the previous frame was redrawn while this frame's page decodes.
+        effect.firstDrawAt ??= now; effect.framesDrawn += 1;
+        if (drawn !== 'held') effect.lastFrame = sample.index;
       }
       if (sample.complete) { this.finish(effect, now); return false; }
       return true;

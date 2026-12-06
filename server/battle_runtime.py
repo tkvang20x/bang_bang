@@ -1239,7 +1239,7 @@ class TankActions:
         if target.has_buff(335315,now):
             reductions.append(D('.25'))
         if target.has_buff(8190103,now):
-            reductions.append(D('.5')*getattr(target,'mp',0)/200)
+            reductions.append(min(D(1),D('.5')*D(getattr(target,'mp',0))/200))
         if target.has_buff(8190421,now):
             reductions.append(D('.5'))
         elif target.has_buff(8190422,now):
@@ -1337,7 +1337,7 @@ class TankActions:
                                               +(D('.25') if basic and target.has_buff(379412,now) else D(0))
                                               +(D('.15') if target.has_buff(358505,now) else D(0))
                                               +(D('.5') if basic and target.has_buff(384337,now) else D(0)),
-                               reductions=reductions,immune=target.damage_immune(school,now,periodic))
+                               reductions=[min(D(1),max(D(0),D(r))) for r in reductions],immune=target.damage_immune(school,now,periodic))
         # Q58: the physical minimum is evaluated once, then only its deficit
         # beyond the direct HP swap enters shields/HP and spell-vamp.
         amount=max(D(0),amount-D(hp_swap_loss))
@@ -1514,9 +1514,11 @@ class TankActions:
             aim_length = math.dist(start,dest)
             if not aim_length:
                 # Displacement during windup can put the caster exactly on
-                # the locked aim point. There is no direction to normalize;
-                # do not launch an arbitrary shot or refund the accepted cast.
-                return []
+                # the locked aim point. The cast (and its cooldown) was already
+                # accepted: fire along the direction aimed when it was cast.
+                vx,vy = getattr(self,'aim_vector',None) or (0,-1)
+                dest = (start[0]+vx,start[1]+vy)
+                aim_length = math.hypot(vx,vy)
             dest = point_at(start,dest,distance/aim_length)
             duration = max(1,round(distance*1000/speed))
         dest = tuple(round(x) for x in dest)
@@ -1574,7 +1576,11 @@ class TankActions:
             # must follow the actor's corrected motion, not its old endpoint.
             start,end = self.position_at(previous),self.position_at(now)
         elif homing:
-            if not homing.alive or homing.generation != flight['target_generation']:
+            if (not homing.alive or homing.generation != flight['target_generation']
+                    or not self.projectile_targetable(flight,homing,now)):
+                # A target that turned untargetable mid-flight (stealth, Noel
+                # box, Doraemon travel...) can't be hit: retire the missile
+                # instead of parking it on the tank centre until iLifeTime.
                 return [scene(expired_bullets=(struct.pack('<I',flight['id']),))]
             start, dest = flight['pos'], homing.position_at(now)
             distance = math.dist(start,dest)
@@ -1747,14 +1753,23 @@ class TankActions:
                         # A delayed basic can still name a pose predating a
                         # safe stop. Enhanced basics may move the actor, so do
                         # not let that obsolete origin restore a wall overlap.
-                        # Retry without spending the attack; native airborne
-                        # attacks during an unfinished skill motion are intact.
+                        # Snap the client back, then fire from the valid
+                        # server pose instead of silently dropping the shot.
+                        # Native airborne attacks during an unfinished skill
+                        # motion are intact.
                         self.position,self.motion=current,None
                         packets.append(stop_move(self.scene_id,self.id,current))
-                        return packets
+                        start=tuple(round(v) for v in current)
+                        if (not self.arena.geometry.can_walk_to(start)
+                                or rect_contact(start,start,water,35.999) is not None):
+                            return packets
         else:
             return packets
         if scene_id==self.scene_id and (slot==4 or slot in self.cooldowns and not self.skill_sealed(slot,now)):
+            if (x,y)!=tuple(start):
+                # Direction of this request, kept for a delayed shot whose
+                # caster is displaced onto its locked aim point (see shoot()).
+                self.aim_vector = (x-start[0],y-start[1])
             self.arena.damage_context = (self.id,self.generation,0,self._new_id(2))
             self.arena.current_slot = slot
             try:

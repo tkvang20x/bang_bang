@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import argparse
+import email.utils
+import gzip
+import io
 import os
+import re
 import json
 import logging
 import sys
@@ -25,6 +29,15 @@ if sys.stderr and hasattr(sys.stderr, "reconfigure"):
 
 ROOT = Path(__file__).resolve().parents[1]
 WWW = ROOT / "www"
+# Content-addressed asset request: `?v=<sha256>` (www/html5/m6_assets.js binary()).
+HASHED_QUERY = re.compile(r"v=[0-9a-fA-F]{64}")
+# Text assets (catalog JSON is tens of MB) are sent gzip-compressed when the
+# browser allows it. Compressed bodies are cached per (path, mtime, size).
+GZIP_SUFFIXES = (".json", ".js", ".css", ".html", ".xml", ".svg", ".txt")
+GZIP_MIN_BYTES = 2048
+_GZIP_CACHE: dict[str, tuple[int, int, bytes]] = {}
+_GZIP_LOCK = threading.Lock()
+_ANSWERED = object()
 DATA = ROOT / "data"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -66,9 +79,62 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(WWW), **kwargs)
 
+    def send_head(self):
+        result = self._gzip_head()
+        if result is _ANSWERED:
+            return None  # 304 already sent.
+        return result if result is not None else super().send_head()
+
+    def _gzip_head(self):
+        if "gzip" not in (self.headers.get("Accept-Encoding") or "").lower():
+            return None
+        path = self.translate_path(self.path)
+        if not path.lower().endswith(GZIP_SUFFIXES) or not os.path.isfile(path):
+            return None
+        stat = os.stat(path)
+        if stat.st_size < GZIP_MIN_BYTES:
+            return None
+        # Same If-Modified-Since rule as SimpleHTTPRequestHandler.send_head.
+        since = self.headers.get("If-Modified-Since")
+        if since and not self.headers.get("If-None-Match"):
+            try:
+                cached = email.utils.parsedate_to_datetime(since)
+                if cached is not None and cached.tzinfo is not None and int(stat.st_mtime) <= cached.timestamp():
+                    self.send_response(304)
+                    self.send_header("Vary", "Accept-Encoding")
+                    self.end_headers()
+                    return _ANSWERED
+            except (TypeError, ValueError, IndexError, OverflowError):
+                pass
+        with _GZIP_LOCK:
+            entry = _GZIP_CACHE.get(path)
+            if not entry or entry[0] != stat.st_mtime_ns or entry[1] != stat.st_size:
+                with open(path, "rb") as source:
+                    entry = (stat.st_mtime_ns, stat.st_size, gzip.compress(source.read(), 6, mtime=0))
+                _GZIP_CACHE[path] = entry
+        body = entry[2]
+        self.send_response(200)
+        self.send_header("Content-Type", self.guess_type(path))
+        self.send_header("Content-Encoding", "gzip")
+        self.send_header("Vary", "Accept-Encoding")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Last-Modified", self.date_time_string(stat.st_mtime))
+        self.end_headers()
+        return io.BytesIO(body)
+
+    def send_response(self, code, message=None) -> None:
+        self._status = code
+        super().send_response(code, message)
+
     def end_headers(self) -> None:
-        path = urlparse(getattr(self, 'path', '')).path
+        parsed = urlparse(getattr(self, 'path', ''))
+        path = parsed.path
         import admin_buff
+        if (getattr(self, 'command', None) in ('GET', 'HEAD') and getattr(self, '_status', 200) in (200, 304)
+                and HASHED_QUERY.fullmatch(parsed.query or '')):
+            # The client fetches verified assets as `url?v=<sha256>`; that URL
+            # never changes content, so the browser may keep it for good.
+            self.send_header('Cache-Control', 'public, max-age=31536000, immutable')
         if admin_buff.page_path(path):
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')

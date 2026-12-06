@@ -102,6 +102,12 @@ export function nativeBattleExitVisible(state) {
   return !!state?.isLook || !SURRENDER_ROOM_TYPES.has(Number(state?.roomType));
 }
 
+// Hash-locked catalogs keep the old text; server map_objects REPAIR_* is the truth.
+const BUFF_TEXT_OVERRIDES = Object.freeze({
+  'Hồi tổng 20% HP tối đa trong 5 giây (4% mỗi giây).':
+    'Hồi tổng 52% HP tối đa qua 4 nhịp (13% mỗi nhịp, nhịp đầu hồi ngay khi chạm).',
+});
+
 /** BuffProxy uses the received vector, then filters icons and takes eight cells. */
 export function roboHudBuffs(self, catalog, localizedText = {}) {
   const buffs = self?.buffs || {}, order = self?.buffPresentation?.nativeOrder;
@@ -109,7 +115,8 @@ export function roboHudBuffs(self, catalog, localizedText = {}) {
     : Object.values(buffs); // Legacy presentation fixtures have no native vector.
   const localize = source => {
     const raw = typeof source === 'string' ? source : '';
-    return raw && typeof localizedText[raw] === 'string' ? localizedText[raw] : raw;
+    const text = raw && typeof localizedText[raw] === 'string' ? localizedText[raw] : raw;
+    return BUFF_TEXT_OVERRIDES[text] ?? text;
   };
   return ordered.map(buff => ({buff, template: catalog?.buffs?.[String(buff.templateId)]}))
     .filter(row => row.template?.hudVisible).slice(0, 8).map(row => {

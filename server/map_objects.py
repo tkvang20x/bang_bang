@@ -14,6 +14,10 @@ from combat_protocol import scene
 # boxes keep their original rules, even where their legacy type is also 1.
 ORDINARY_TEMPLATES = frozenset((*range(2000,2042),*range(3004,3010),5030,5031,9003))
 PICKUPS = (105,106,412,413,414,417,418)
+# HP repair box: 4 beats x 13% max HP = 52%, first beat on contact.
+REPAIR_TICKS = 4
+REPAIR_INTERVAL = 1000
+REPAIR_RATIO = D('.13')
 
 
 def missile_target_present(target,now):
@@ -179,13 +183,17 @@ class MapObject(TankActions):
         return packets
 
     def start_repair(self,target,now):
-        cast=self.repair=dict(target=target.id,generation=target.generation,begin=now,end=now+5000,
-                              amount=target.max_hp*D('.04'))
+        # REPAIR_TICKS one-second beats of REPAIR_RATIO max HP; beat 1 heals on
+        # contact, beats 2..N at +1s steps, and the cast ends after the last beat.
+        span=REPAIR_TICKS*REPAIR_INTERVAL
+        cast=self.repair=dict(target=target.id,generation=target.generation,begin=now,end=now+span,
+                              amount=target.max_hp*REPAIR_RATIO)
         target.repair_ready_at=now+15000
-        packets=(self._buff(40001,now,duration=5000)+self._buff(10,now,target.id,duration=5000)
+        packets=(self._buff(40001,now,duration=span)+self._buff(10,now,target.id,duration=span)
                  +self._buff(11,now,target.id,duration=15000))
-        for count in range(1,6):self._queue(now+count*1000,'map_repair',cast,count)
-        return packets
+        for count in range(2,REPAIR_TICKS+2):
+            self._queue(now+(count-1)*REPAIR_INTERVAL,'map_repair',cast,count)
+        return packets+target.restore_hp(cast['amount'],now)
 
     def _event(self,now,kind,data):
         if kind=='turret_shot_result':
@@ -206,9 +214,10 @@ class MapObject(TankActions):
         target=self.arena.actors.get(cast['target'])
         if not self.alive or not target or not target.alive or target.generation!=cast['generation']:
             return self.cancel_repair(now)
-        packets=target.restore_hp(cast['amount'],now)
-        if count==5:packets+=self.cancel_repair(now)
-        return packets
+        # The event after the last beat only closes the cast (also drains an
+        # older save's queued 5th tick without healing past the new total).
+        if count>REPAIR_TICKS:return self.cancel_repair(now)
+        return target.restore_hp(cast['amount'],now)
 
     def fire_turret(self,now):
         if not self.alive or now<self.turret_next_shot_at:return []

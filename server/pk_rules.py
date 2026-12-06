@@ -12,6 +12,9 @@ MULTI_KILL_WINDOW_MS = 8000
 PK_SCORE_LIMIT = 50
 # A garage tank trial is one fixed 5-minute room.
 TRIAL_SECONDS = 300
+# Kill-score PK maps (client m89_pk_maps PK_MAPS) all run 5 minutes.
+PK_KILL_MAPS = (1,4,17,18,19,20,21,34,35,36)
+PK_SECONDS = 300
 
 
 def record_structure_hp(arena,target,before):
@@ -35,7 +38,7 @@ def record_structure_hp(arena,target,before):
 
 
 def initialize(arena,now):
-    duration=TRIAL_SECONDS if arena.state['room'].get('tank_trial') else 150 if arena.geometry.id in (30,40) else 900 if arena.geometry.id in (12,14,50,70,169) else 600 if arena.geometry.id in (7,9,10,37,170) else 210 if arena.geometry.id in (18,34) else 240
+    duration=TRIAL_SECONDS if arena.state['room'].get('tank_trial') else 150 if arena.geometry.id in (30,40) else 900 if arena.geometry.id in (12,14,50,70,169) else 600 if arena.geometry.id in (7,9,10,37,170) else PK_SECONDS if arena.geometry.id in PK_KILL_MAPS else 240
     arena.pk=dict(begin=now,end=now+duration*1000,finished=False,winner=0,
                   scores={1:0,2:0},stats={a.id:[0]*21 for a in arena.actors.values()
                                         if not a.info.get('npc_template')})

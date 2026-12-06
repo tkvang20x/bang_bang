@@ -2,7 +2,7 @@ import {SpriteSurface, rendererPreference, saveRendererPreference} from './sprit
 import {createBattleGeometry} from './battle_geometry.js';
 import {BattleInput} from './battle_input.js';
 import {visualPosition, visualProjectilePosition, projectileDestination,
-  takeCombatEffects, nativeControlFlags, cooldownView, serverTimeAt} from './combat_state.js';
+  takeCombatEffects, nativeControlFlags, cooldownView, serverTimeAt, retireProjectile} from './combat_state.js';
 import {BattleEffects, bulletExhibit, resourceSequence, timelineSample, angle,
   NORMAL_TICK_MS, exhibitLifecycle} from './battle_effects.js';
 import {NativeBodyTimeline, nativeCannonFrame} from './battle_timeline.js';
@@ -27,7 +27,7 @@ import {nativeHaloBuffVector, nativeHaloSample} from './m83_battle_halo.js';
 import {BattleRenderRecovery, battleReloadUrl} from './m84_battle_recovery.js';
 import {M86Postmatch} from './m86_postmatch.js';
 import {portalFrame,isPKMap} from './m89_pk_maps.js';
-import {battleMapName as pkMapName,battleObjectiveText as pkObjectiveText,isPracticeRoom,isTrialRoom,TRIAL_SECONDS,PK_SCORE_LIMIT} from './m810_modes.js';
+import {battleMapName as pkMapName,battleObjectiveText as pkObjectiveText,isPracticeRoom,isTrialRoom,TRIAL_SECONDS,PK_SCORE_LIMIT,PK_SECONDS} from './m810_modes.js';
 import {drawNativeFlags} from './m810_objectives.js';
 import {drawNativeTargeting} from './m810_targeting.js';
 import {drawCompanion} from './m81314_companion_render.js';
@@ -60,6 +60,8 @@ export function actorNameVisible(catalog, actor) {
 }
 
 /* --- Stun indicator (presentation only) --------------------------------- */
+// Atlas pages requested ahead of an effect's playhead (24 frames ≈ 1s).
+const PAGE_LOOKAHEAD_FRAMES = 24;
 const STUN_APPEAR_MS = 140;
 const STUN_SPIN_MS = 1100;
 const STUN_GOLD = '#ffd84a', STUN_OUTLINE = '#5a3300';
@@ -132,6 +134,31 @@ function drawSelfStunBanner(c, width, height, flags, appear, now) {
   c.restore();
 }
 
+// A bullet's wire origin is the caster pose when the server fired it; by the
+// time the packet lands the drawn tank may be a few steps further. For a short
+// moment draw the bullet from the drawn tank and ease onto the server ray.
+// Presentation only: hits, blows and positions stay authoritative.
+const LINK_BLOW_GRACE_MS = 3000;
+const PROJECTILE_BLEND_MS = 120, PROJECTILE_BLEND_MAX_PX = 64, NO_OFFSET = Object.freeze({x: 0, y: 0});
+
+export function projectileLaunchOffset(bullet, state, now) {
+  const age = now - bullet.startedAt;
+  if (!(age >= 0 && age < PROJECTILE_BLEND_MS)) return NO_OFFSET;
+  if (bullet.launchOffset === undefined) {
+    const caster = state.actors[String(bullet.objectId)];
+    let offset = null;
+    if (caster && !caster.dead && !caster.removed && caster.lifeEpoch === bullet.casterLifeEpoch) {
+      const drawn = visualPosition(caster, now);
+      const dx = drawn.x - bullet.startX, dy = drawn.y - bullet.startY, distance = Math.hypot(dx, dy);
+      if (distance > 1 && distance <= PROJECTILE_BLEND_MAX_PX) offset = {x: dx, y: dy};
+    }
+    bullet.launchOffset = offset;
+  }
+  if (!bullet.launchOffset) return NO_OFFSET;
+  const remaining = 1 - age / PROJECTILE_BLEND_MS, ease = remaining * remaining;
+  return {x: bullet.launchOffset.x * ease, y: bullet.launchOffset.y * ease};
+}
+
 export function battleActorEntities(catalog, state) {
   return [...Object.values(state.actors), ...Object.values(state.objects)
     .filter(object => aiNpcTemplate(catalog, object))];
@@ -166,6 +193,7 @@ export class BattleView {
     this.drawnResources = new Map();
     this.audio = new NativeBattleAudio(store, () => this.soundSpace());
     store.onEvictImage = image => this.surface.releaseTexture(image);
+    store.onImageReady = image => this.surface.queueWarm(image);
     this.combatSeen = null; this.effects = new BattleEffects(store,
       (source, position, options) => this.playSound(source, position, options),
       (type, owner, now, position) => {
@@ -441,6 +469,9 @@ export class BattleView {
       this.effects.announcer.tick(now);
       this.shakeOffset = this.shake.sample(now);
       this.store.beginFrame?.(); this.linkDiagnostics = [];
+      // Upload pages decoded since the last frame before anything is drawn,
+      // so a skill's first use does not stall on a synchronous texImage2D.
+      this.surface.warmQueued(3);
       this.audio.sample();
       const liveBuffKeys = new Set([...Object.values(state.actors), ...Object.values(state.objects)]
         .flatMap(actor => nativeHaloBuffVector(actor, state, this.prepared)
@@ -477,10 +508,16 @@ export class BattleView {
         && this.mapNpcTemplate(object));
       this.mapNpcDiagnostics.clear();
       const underSky = npcs.filter(object => [52, 53].includes(Number(this.mapNpcTemplate(object).raw.iType)));
+      // Sample weight/position once per entity, not twice per comparison.
+      const sortKeys = new Map([...actors, ...npcs].map(object => {
+        const position = visualPosition(object, now);
+        return [object, {weight: this.sortWeight(object), x: position.x, y: position.y}];
+      }));
       const active = [...actors, ...npcs.filter(object => !underSky.includes(object))]
-        .sort((a, b) => this.sortWeight(a) - this.sortWeight(b)
-          || visualPosition(a, now).y - visualPosition(b, now).y
-          || visualPosition(a, now).x - visualPosition(b, now).x || a.objectId - b.objectId);
+        .sort((a, b) => {
+          const ka = sortKeys.get(a), kb = sortKeys.get(b);
+          return ka.weight - kb.weight || ka.y - kb.y || ka.x - kb.x || a.objectId - b.objectId;
+        });
       for (const object of active) {
         if ((object.objectId >>> 26) === 3 && this.mapNpcTemplate(object)) this.drawNpc(object, now);
         else this.drawActor(object, state, now);
@@ -618,9 +655,19 @@ export class BattleView {
     return true;
   }
 
-  drawSequence(sequence, index, x, y, rotation = 0, alpha = 1, {autoCenter = false,scaleX=1,scaleY=1} = {}) {
+  drawSequence(sequence, index, x, y, rotation = 0, alpha = 1, {autoCenter = false,scaleX=1,scaleY=1,fallbackIndex=null} = {}) {
     let frame = sequence.frames[index];
     if (!frame) return false;
+    let fallback = false;
+    if (fallbackIndex != null && fallbackIndex !== index && !frame.nativeLayers) {
+      // The page holding this frame is still decoding: hold the last drawn
+      // frame for a moment instead of letting the skill blink out.
+      const wanted = frame.asset || (frame.assetIndex != null ? sequence.assets?.[frame.assetIndex] : null) || sequence.asset;
+      const held = sequence.frames[fallbackIndex];
+      if (wanted?.url && held && !held.nativeLayers && !this.store.image(wanted)) {
+        this.store.requestImage?.(wanted); frame = held; index = fallbackIndex; fallback = true;
+      }
+    }
     if(frame.nativeLayers){
       // One separately audited static display list: bitmap-only, at most
       // three depth-ordered leaves, alpha multipliers only, no scripts/masks.
@@ -676,10 +723,15 @@ export class BattleView {
       if(!affine)frame = {...frame, offsetX: frame.offsetX + offsetX, offsetY: frame.offsetY + offsetY};
     }
     const asset = frame.asset || (frame.assetIndex != null ? sequence.assets?.[frame.assetIndex] : null) || sequence.asset;
-    if (sequence.derived?.mode !== 'distance-frames') {
-      const ahead = sequence.frames[Math.min(sequence.frames.length - 1, index + 6)];
-      if (ahead) this.store.requestImage?.(ahead.asset
-        || (ahead.assetIndex != null ? sequence.assets?.[ahead.assetIndex] : null) || sequence.asset);
+    if (sequence.derived?.mode !== 'distance-frames' && this.store.requestImage) {
+      // ~1s of frames ahead (24fps): enough for a cached page to decode and
+      // be uploaded by warmQueued before the timeline reaches it.
+      let previous = null;
+      for (let ahead = index + 1, last = Math.min(sequence.frames.length - 1, index + PAGE_LOOKAHEAD_FRAMES); ahead <= last; ahead += 1) {
+        const row = sequence.frames[ahead];
+        const page = row.asset || (row.assetIndex != null ? sequence.assets?.[row.assetIndex] : null) || sequence.asset;
+        if (page && page !== previous) { this.store.requestImage(page); previous = page; }
+      }
     }
     let placement=scaleX===1&&scaleY===1?null:{a:scaleX,d:scaleY,preserveMatrix:true};
     if(affine){
@@ -691,7 +743,8 @@ export class BattleView {
       placement={a:scaleX*affine.a,b:scaleY*affine.b,c:scaleX*affine.c,d:scaleY*affine.d,
         x:cos*tx-sin*ty,y:sin*tx+cos*ty,preserveMatrix:true};
     }
-    return this.drawFrame(asset, frame, x, y, rotation, alpha,placement,nativeSequenceAdditive(sequence));
+    const drawn = this.drawFrame(asset, frame, x, y, rotation, alpha,placement,nativeSequenceAdditive(sequence));
+    return drawn && fallback ? 'held' : drawn;
   }
 
   recordResourceDraw(key, sequence, index, now, drawn, identity) {
@@ -1085,6 +1138,11 @@ export class BattleView {
       let index;
       if (Number(exhibit.nBulletLoopType) === 2) {
         const caster = state.actors[String(bullet.objectId)] || state.objects[String(bullet.objectId)];
+        if (bullet.blownAt != null && now - bullet.blownAt > LINK_BLOW_GRACE_MS) {
+          // The server always deletes a rope after its pull (<1s at 720px/s);
+          // never leave one stuck between caster and wall if that is missed.
+          retireProjectile(state, bullet.bulletId); continue;
+        }
         if (!caster || caster.dead || caster.removed || caster.lifeEpoch !== bullet.casterLifeEpoch) continue;
         if (sequence.derived?.mode !== 'distance-frames') {
           this.store.recordMissing(`link-exhibit:${exhibit.nBulletId}`, 'distance_descriptor_required'); continue;
@@ -1106,7 +1164,8 @@ export class BattleView {
         const travelled = Math.hypot(position.x - bullet.startX, position.y - bullet.startY);
         index = Math.min(sequence.frames.length - 1, Math.floor(total ? travelled / total * (sequence.frames.length - 1) : 0));
       } else index = timelineSample(sequence.frames.length, now - bullet.startedAt, sequence.frameMs, true).index;
-      const drawn = this.drawSequence(sequence, index, position.x, position.y, rotation);
+      const launch = projectileLaunchOffset(bullet, state, now);
+      const drawn = this.drawSequence(sequence, index, position.x + launch.x, position.y + launch.y, rotation);
       this.recordResourceDraw(`bullet:${bullet.bulletId}:${bullet.startedAt}`, sequence, index, now, drawn,
         {kind: 'projectile', objectId: bullet.bulletId, templateId: bullet.templateId,
           casterId: bullet.objectId, nativeReceivedAt: bullet.startedAt});
@@ -1249,7 +1308,7 @@ export class BattleView {
       const room=this.client.state.play.room,practice=Number(state.mapId)===7&&isPracticeRoom(room);
       const trial=Number(state.mapId)===20&&isTrialRoom(room);
       const remaining = clock && state.startedAt != null ? Math.max(0,
-        (trial?TRIAL_SECONDS:[30,40].includes(Number(state.mapId))?150:Number(this.prepared.map.raw.iTime)) - (Number(clock) / 1000 - state.startedAt)) : null;
+        (trial?TRIAL_SECONDS:[30,40].includes(Number(state.mapId))?150:isPKMap(state.mapId)?PK_SECONDS:Number(this.prepared.map.raw.iTime)) - (Number(clock) / 1000 - state.startedAt)) : null;
       this.roboHud.update({state, catalog: this.prepared.catalog, hudCatalog: this.prepared.roboHudCatalog,
         now, selectedSlot:input.selectedSlot, keyBindings:this.input.inputOptions?.mapping, connected: this.client.state.phase === 'ready', spectator: this.spectator.snapshot(),
         killFeed: this.effects.feed, pingMs: this.client.state.latencyMs,
@@ -1280,7 +1339,7 @@ export class BattleView {
     $('score-blue').textContent = state.scores.camp1 ?? '—'; $('score-red').textContent = state.scores.camp2 ?? '—';
     const clock = serverTimeAt(state, now);
     const remaining = clock && state.startedAt != null ? Math.max(0,
-      Number(this.prepared.map.raw.iTime) - (Number(clock) / 1000 - state.startedAt)) : null;
+      (isPKMap(state.mapId) ? PK_SECONDS : Number(this.prepared.map.raw.iTime)) - (Number(clock) / 1000 - state.startedAt)) : null;
     $('battle-clock').textContent = state.result ? timeText(state.result.battleTime)
       : remaining == null ? '—:—' : timeText(Math.ceil(remaining));
     $('battle-clock').title = 'Thời gian hiển thị theo đồng hồ server; kết quả chỉ mở khi server kết thúc trận.';

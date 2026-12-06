@@ -72,6 +72,9 @@ LOG_DIR = ROOT / "data" / "packet_log"
 LISTEN_PORT = 49119
 # Live solo PK/bot combat snapshot interval (see live_checkpoint).
 LIVE_CHECKPOINT_SECONDS = 2.0
+# The shared World Boss HP is credited from these checkpoints (cumulative, so
+# nothing is lost between them); keep it fresher than solo combat.
+WORLD_BOSS_CHECKPOINT_SECONDS = 0.5
 
 # Global template frames from captured session entering lobby
 GATE_TEMPLATES: list[bytes] = []
@@ -595,19 +598,21 @@ def _client_handler(conn: socket.socket, addr) -> None:
     last_live_save = 0.0
 
     def live_checkpoint():
-        """Throttled save for live solo PK/bot combat (incl. the garage trial).
+        """Throttled save for live solo combat: PK/bot, garage trial, PvE and
+        the World Boss.
 
         A full arena snapshot + commit every 20ms tick/input stalled every
-        other player's thread. Results, exits and disconnects still call
-        checkpoint() directly; PvE and the shared world boss stay per-tick.
+        other player's thread. A finished match (PvE rewards settle only
+        then), results, exits and disconnects still save at once.
         """
         nonlocal last_live_save
         battle = session_state['battle']
         arena = battle.get('actions') if battle else None
         now = time.monotonic()
+        interval = (WORLD_BOSS_CHECKPOINT_SECONDS if arena is not None
+                    and arena.geometry.id == world_boss_store.MAP else LIVE_CHECKPOINT_SECONDS)
         if (arena is not None and arena.pk and not arena.pk['finished']
-                and arena.geometry.id not in PVE_MAPS and arena.geometry.id != world_boss_store.MAP
-                and now - last_live_save < LIVE_CHECKPOINT_SECONDS):
+                and now - last_live_save < interval):
             return
         checkpoint()
         last_live_save = now

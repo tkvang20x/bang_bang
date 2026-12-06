@@ -30,6 +30,8 @@ export const TRIAL_ROOM_NAME='Thử tank - Dắt Bò',TRIAL_SECONDS=300;
 export const isTrialRoom=room=>Number(room?.mapId)===20&&Number(room?.roomType)===2&&room?.name===TRIAL_ROOM_NAME;
 // Kill/delivery score that ends a PK match (server pk_rules.PK_SCORE_LIMIT).
 export const PK_SCORE_LIMIT=50;
+// Kill-score PK match length (server pk_rules.PK_SECONDS); the map table still says 240/210.
+export const PK_SECONDS=300;
 export const battleMapName=(id,room=null)=>Number(id)===7&&isPracticeRoom(room)?PRACTICE_MAP.name
   :Number(id)===20&&isTrialRoom(room)?'Dắt Bò · Thử tank'
   :Number(id)===WORLD_BOSS_MAP?'Cứ địa Lunar · Boss Thế Giới'
@@ -47,7 +49,7 @@ export const battleObjectiveText=(id,room=null)=>{
 };
 
 export async function loadModeCatalog(url='./m810_modes_catalog.json') {
-  const response=await fetch(url,{cache:'no-store'});
+  const response=await fetch(url,{cache:'no-cache'});
   if(!response.ok)throw new Error('Không tải được tài nguyên các chế độ chiến đấu.');
   return response.json();
 }

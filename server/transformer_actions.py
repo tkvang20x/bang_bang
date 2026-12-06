@@ -131,7 +131,8 @@ class TransformerActions(TankActions):
             # on removal. A cancelled ready phase never creates this object.
             packets = self.remove_object(cast['id'],destroyed=True)
             for target in list(self.arena.actors.values()):
-                if not target.alive or target.camp==self.camp or math.dist(cast['dest'],target.position_at(now))>192:
+                if (not target.alive or target.camp==self.camp or not target.is_area_targetable()
+                        or math.dist(cast['dest'],target.position_at(now))>192):
                     continue
                 raw = cast['power']*D('2.5')+target.max_hp*D('.15')
                 if target.has_buff(324413,now) and target.buff_sources.get(324413)==self.id:

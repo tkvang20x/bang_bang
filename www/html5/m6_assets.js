@@ -109,7 +109,7 @@ export function mergeLocalPveSupport(catalog, extra, sourceHashes) {
 }
 
 async function loadLocalPveSupport(catalog, sourceHashes) {
-  const response=await fetch('./m81342_local_pve_catalog.json',{cache:'no-store'});
+  const response=await fetch('./m81342_local_pve_catalog.json',{cache:'no-cache'});
   if(!response.ok)throw new Error('Không tải được danh mục quân hỗ trợ PvE.');
   return mergeLocalPveSupport(catalog,await response.json(),sourceHashes);
 }
@@ -165,7 +165,10 @@ export class M6Assets extends BattleAssets {
     this.runtimeTasks = new Map(); this.sceneGeneration = 0; this.sceneId = null;
     this.decodedBytes = 0; this.audioBytes = 0; this.peakDecodedBytes = 0;
     this.integrityChecks = 0; this.integrityFailures = 0; this.releases = 0;
-    this.decodeAudio = null; this.onEvictImage = () => {};
+    this.decodeAudio = null; this.onEvictImage = () => {}; this.onImageReady = () => {};
+    // Verified bytes of later atlas pages, fetched in the background so a
+    // skill's next page is a cache read + async decode, not a network trip.
+    this.prefetched = new Set(); this.prefetchQueue = []; this.prefetchActive = 0;
     this.activeLogical = new Set(); this.pending = 0;
     this.pinnedUrls = new Set(); this.frameIndex = 0; this.evictions = 0;
     this.reservedDecodedBytes = 0; this.imageMisses = 0; this.retryAt = new Map();
@@ -178,7 +181,7 @@ export class M6Assets extends BattleAssets {
     const generation = this.catalogGeneration;
     if (!this.catalogPromise) {
       this.catalogPromise = (async () => {
-        const response = await fetch(this.catalogUrl, {cache: 'no-store'});
+        const response = await fetch(this.catalogUrl, {cache: 'no-cache'});
         if (!response.ok) throw new Error('Không tải được danh mục tài nguyên trận.');
         const bytes = await response.arrayBuffer();
         // Hash precisely the bytes this page parses. The runtime audit can
@@ -314,6 +317,7 @@ export class M6Assets extends BattleAssets {
         lastFrame: -1, loadedAt: performance.now()});
       this.decodedBytes += bytes; this.bytesLoaded += data.byteLength;
       this.peakDecodedBytes = Math.max(this.peakDecodedBytes, this.decodedBytes);
+      try { this.onImageReady(image); } catch { /* presentation hint only */ }
       return image;
     })();
     this.imageTasks.set(asset.url, task);
@@ -347,6 +351,26 @@ export class M6Assets extends BattleAssets {
   }
 
   beginFrame() { this.frameIndex += 1; }
+
+  /** Background, two-at-a-time byte fetch (HTTP cache warm + hash check). */
+  prefetchPages(assets) {
+    for (const asset of assets) {
+      if (!asset?.url || !/^[a-f0-9]{64}$/i.test(asset.sha256 || '')
+          || this.images.has(asset.url) || this.imageTasks.has(asset.url)) continue;
+      const key = `${asset.url}:${asset.sha256}`;
+      if (this.prefetched.has(key)) continue;
+      this.prefetched.add(key); this.prefetchQueue.push(asset);
+    }
+    this.pumpPrefetch();
+  }
+
+  pumpPrefetch() {
+    while (this.prefetchActive < 2 && this.prefetchQueue.length) {
+      const asset = this.prefetchQueue.shift(); this.prefetchActive += 1;
+      this.binary(asset).catch(() => this.prefetched.delete(`${asset.url}:${asset.sha256}`))
+        .finally(() => { this.prefetchActive -= 1; this.pumpPrefetch(); });
+    }
+  }
 
   image(asset) {
     const value = super.image(asset);
@@ -404,6 +428,7 @@ export class M6Assets extends BattleAssets {
         : [descriptor.frames?.[0]?.asset || descriptor.asset || descriptor.assets?.[0]].filter(Boolean);
       try { await Promise.all(first.map(asset => this.loadImage(asset))); }
       catch (error) { if (required && this.pinnedUrls.has(first[0]?.url)) throw error; }
+      if (all.length > first.length) this.prefetchPages(all.filter(asset => !first.includes(asset)));
       return;
     }
     if (source?.exists && /\.(mp3|ogg|wav)$/i.test(source.url || '')) {
@@ -498,6 +523,10 @@ export class M6Assets extends BattleAssets {
     this.audio.clear(); this.audioBytes = 0; this.bytesLoaded = 0; this.activeLogical.clear();
     this.reservedDecodedBytes = 0; this.pending = 0;
     this.pinnedUrls.clear(); this.retryAt.clear(); this.frameIndex = 0;
+    // Queued (not yet fetched) pages belong to the old roster; in-flight ones
+    // were aborted above. Fetched ones stay in the browser's HTTP cache.
+    for (const asset of this.prefetchQueue) this.prefetched.delete(`${asset.url}:${asset.sha256}`);
+    this.prefetchQueue = [];
     this.releases += 1;
   }
 
