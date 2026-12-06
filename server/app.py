@@ -39,6 +39,28 @@ log = get_logger('http')
 
 STORE = Store()
 
+CHARACTER_IN_USE_MESSAGE = ('Nhân vật này đang mở ở một tab hoặc cửa sổ game khác. '
+                            'Hãy dùng tab đó, hoặc đóng nó rồi đăng nhập lại.')
+
+
+def _character_in_use(username: str, grace: float = 2.0) -> bool:
+    """True while another GATE connection holds this account's world lock.
+
+    A tab that logs in again closes its own channels first; the native side
+    releases the lock moments later, so wait briefly before reporting a clash.
+    """
+    import characters
+    with connection() as db:
+        row = db.execute('SELECT profile_id FROM characters WHERE username=?', (username,)).fetchone()
+    if row is None:
+        return False
+    deadline = time.monotonic() + grace
+    while characters.profile_is_online(int(row[0])):
+        if time.monotonic() >= deadline:
+            return True
+        time.sleep(0.1)
+    return False
+
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
@@ -160,32 +182,8 @@ class Handler(SimpleHTTPRequestHandler):
 
         file_path = WWW / path.lstrip("/")
         if not file_path.exists():
-            # Dynamically fetch & cache any missing asset from netzone mirror
-            if path.startswith("/rez/") or path.endswith((".swf", ".png", ".jpg", ".dat", ".cub", ".xml")):
-                try:
-                    import urllib.request
-                    import ssl
-                    ctx = ssl.create_default_context()
-                    ctx.check_hostname = False
-                    ctx.verify_mode = ssl.CERT_NONE
-                    upstream_url = f"https://netzone.id.vn{path}"
-                    req = urllib.request.Request(upstream_url, headers={"User-Agent": "Mozilla/5.0 BB-private-mirror"})
-                    with urllib.request.urlopen(req, context=ctx, timeout=5) as resp:
-                        if resp.status == 200:
-                            data = resp.read()
-                            file_path.parent.mkdir(parents=True, exist_ok=True)
-                            file_path.write_bytes(data)
-                            log.info(f"[http] Proxy-cached {path} ({len(data)} bytes) from netzone")
-                            self.send_response(200)
-                            ctype = self.guess_type(str(file_path))
-                            self.send_header("Content-Type", ctype)
-                            self.send_header("Content-Length", str(len(data)))
-                            self.end_headers()
-                            self.wfile.write(data)
-                            return
-                except Exception:
-                    pass
-
+            # Fully offline: a missing asset is never fetched from the network.
+            # XML gets an empty config; anything else falls through to a 404.
             if path.endswith(".xml"):
                 log.warning(f"[http] Missing XML fallback for {path}")
                 empty_xml = b'<?xml version="1.0" encoding="utf-8"?><config><localDatas></localDatas></config>'
@@ -219,6 +217,10 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/login":
             payload = self._read_json()
             result = STORE.login(str(payload.get("username") or ""), str(payload.get("password") or ""))
+            if result.get("success") and _character_in_use(result["username"]):
+                # GATE would reject the second world lock and the browser
+                # would only see a bare 1011 close. Explain it before connecting.
+                return self._json(200, {"success": False, "message": CHARACTER_IN_USE_MESSAGE})
             if result.get("success"):
                 cookie = result.pop("cookie")
                 return self._json(200, result, set_cookie=cookie)

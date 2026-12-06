@@ -1,4 +1,5 @@
 import {element, assetImage, nativeText} from './m8_ui_helpers.js';
+import {uiScale} from './m83_flash_layout.js';
 import {M8UIAssets} from './m8_assets.js';
 import {characterProgress} from './m83_chrome.js';
 import {pveResultModel,renderPveResults,renderPveEvaluation,preloadPveResultArt,PVE_RESULT_BITMAPS} from './m81314_result.js';
@@ -419,7 +420,9 @@ export class M86Postmatch {
   resize() {
     const pve=this.stage?.dataset.layout==='pve',results=this.stage?.dataset.layout==='results',width=pve?1000:results?977:550,height=pve?600:results?618:400;
     const bounds=this.host.getBoundingClientRect();
-    const scale=Math.max(.1,Math.min(1,(bounds.width-12)/(pve?1000:results?977:850),(bounds.height-12)/(pve?600:results?618:560)));
+    // Same size as the lobby UI (native 1000x600 frame), while still fitting this panel.
+    const w=bounds.width-12,h=bounds.height-12;
+    const scale=Math.max(.1,Math.min(uiScale(Math.min(w/1000,h/600)),w/(pve?1000:results?977:850),h/(pve?600:results?618:560)));
     Object.assign(this.stage.style,{width:`${width}px`,height:`${height}px`,
       transform:`translate(-50%,-50%) scale(${scale})`});
   }

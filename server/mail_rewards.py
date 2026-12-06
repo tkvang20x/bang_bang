@@ -248,7 +248,7 @@ def plan(db, profile_id, rewards, available=None):
                     raise RewardError('already_owned', 'Đã sở hữu tank vĩnh viễn: ' + reward['name'] + '. Không nhân bản hoặc tự đổi thành tiền.', {'key': reward['key']})
                 tank = {field: '' if fmt == 's' else 0 for field, fmt in GARAGE_FIELDS}
                 tank.update(uuid='mail-tank-' + uuid.uuid4().hex, tank_id=reward['id'],
-                            level=1, cont_type=0, own_time=int(time.time()))
+                            level=6, cont_type=0, own_time=int(time.time()))  # local default: max level
                 tank['external_id'] = base_external(tank, db)
                 tank_instance_payload(tank)
                 new_tanks.append((ordinal, tank))

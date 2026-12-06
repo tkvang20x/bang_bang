@@ -37,6 +37,7 @@ _FIELDS = {
     'remove_bot': {'slot', 'expected_account_id', 'revision'},
     'add_bot': {'camp', 'level', 'revision'},
     'bot_policy': {'camp', 'bot_ai', 'revision'},
+    'map': {'room_mode', 'revision'},
     'invite': {'account_id', 'camp', 'revision'},
     'accept': {'invite_id'}, 'decline': {'invite_id'},
     'rank_queue': set(), 'rank_cancel': set(),
@@ -90,8 +91,11 @@ def validate_request(value):
         raise ValueError('Readiness must be boolean')
     if action in ('team', 'add_bot', 'bot_policy') and 'camp' not in value:
         raise ValueError('Camp is required')
-    if action in ('team', 'kick', 'remove_bot', 'add_bot', 'bot_policy') and 'revision' not in value:
+    if action in ('team', 'kick', 'remove_bot', 'add_bot', 'bot_policy', 'map') and 'revision' not in value:
         raise ValueError('Room revision is required')
+    if action == 'map' and (not isinstance(value.get('room_mode'), str)
+                            or not _IDENTIFIER.fullmatch(value['room_mode'])):
+        raise ValueError('Room mode is required')
     if action in ('kick', 'remove_bot') and (not _integer(value.get('slot'), 0, 9)
                                            or not _integer(value.get('expected_account_id'), 1)):
         raise ValueError('Slot and expected occupant are required')
@@ -579,6 +583,20 @@ class RoomHub:
         elif action == 'bot_policy':
             room['config']['bot_ai_camps'][str(request['camp'])] = request['bot_ai']
             self._changed(room, 'bot_policy', profile, reset_ready=True)
+        elif action == 'map':
+            import bot_setup
+            try:
+                fields = bot_setup.room_fields(request['room_mode'])
+            except ValueError as exc:
+                raise RoomError('invalid_map', str(exc)) from exc
+            config = room['config']
+            if (config.get('map_id'), config.get('mode')) == (fields['map_id'], fields['mode']):
+                return
+            # Keep a custom room name; replace only the previous default name.
+            if config.get('name') in bot_setup.room_auto_names():
+                config['name'] = fields['name']
+            config.update(map_id=fields['map_id'], mode=fields['mode'])
+            self._changed(room, 'map', profile, reset_ready=True)
 
     def _invite(self, profile, request):
         room = self._room_for(profile)
@@ -1010,7 +1028,7 @@ class RoomHub:
                     self.create(profile_id, generation, config, bots or ())
                 elif action == 'join':
                     self.join(profile_id, generation, request['code'], request.get('camp'))
-                elif action in ('leave', 'ready', 'team', 'kick', 'remove_bot', 'add_bot', 'bot_policy'):
+                elif action in ('leave', 'ready', 'team', 'kick', 'remove_bot', 'add_bot', 'bot_policy', 'map'):
                     self._room_action(profile_id, request, bot=bot)
                 elif action == 'invite':
                     self._invite(profile_id, request)

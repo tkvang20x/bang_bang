@@ -152,6 +152,38 @@ def room_bots(state):
     return bots
 
 
+def room_fields(mode):
+    """Native room map/mode/type/name for one selectable battle mode.
+
+    Shared by room creation and the in-room map change, so both produce the
+    same room. The tank-test room is creation-only and is not accepted here.
+    """
+    if mode not in MODE_MAPS or mode == 'test_desert' or MODE_MAPS[mode] not in BOT_MAPS:
+        raise ValueError('Chế độ/bản đồ không hợp lệ cho phòng chơi.')
+    map_id = MODE_MAPS[mode]
+    if map_id in (7,9,10,37,170):
+        title={'occupy_desert':'Việt Dã','occupy_tomb':'Cổ Mộ','occupy_freight':'Trung Tâm Vận Chuyển','occupy_military':'Quân Khu Tử Thần','occupy_quicksand':'Vùng Cát Lún'}[mode]
+        return dict(map_id=map_id,mode=2,room_type=2,name=f'Chiếm cờ {title} - 1.000 điểm / 10 phút')
+    if mode=='escort_bomb':
+        return dict(map_id=70,mode=1,room_type=2,name='Hộ tống xe bom - về đích / 15 phút')
+    if mode=='death_city':
+        return dict(map_id=40,mode=4,room_type=2,name='Sinh Tử Thành Tận Thế - thắng 2 vòng')
+    if mode=='death_mine':
+        return dict(map_id=30,mode=4,room_type=2,name='Sinh Tử Mỏ Khoáng Sụp Đổ - thắng 2 vòng')
+    if mode in ('base_town','base_mineral','base_ruins','base_polar'):
+        title={'base_town':'Thị Trấn Ánh Dương','base_mineral':'Tranh Đoạt Tinh Khoáng','base_ruins':'Di Tích Maya','base_polar':'Địa Cực Dota'}[mode]
+        return dict(map_id=map_id,mode=1,room_type=2,name=f'Phá nhà {title} - 15 phút')
+    title={'pk_mine':'Khu Mỏ Phóng Xạ','pk_fortress':'Pháo Đài Không Gian','pk_polar':'Tiền Đồn Cực Địa','pk_lightning':'Điện Chớp Sấm Rền','pk_fastfood':'Quán Ăn Vui Vẻ','pk_snow':'Băng Thiên Tuyết Địa','pk_maya':'Lời Tiên Tri Maya','pk_robo':'Robo','pk_cow':'Dắt bò','pk_totem':'Vật Tổ'}[mode]
+    duration='3 phút 30 giây' if mode in ('pk_totem','pk_polar') else '4 phút'
+    return dict(map_id=map_id,mode=3,room_type=2,name=f'PK {title} - 25 điểm / {duration}')
+
+
+def room_auto_names():
+    """Every default room name, to tell them apart from a custom one."""
+    return {room_fields(mode)['name'] for mode in MODE_MAPS
+            if mode != 'test_desert' and MODE_MAPS[mode] in BOT_MAPS}
+
+
 def configure_room(state, db, *, setup=None, rng=None):
     """Apply web choices only when creating a room, never to an active match."""
     setup=load_setup(db) if setup is None else validate_setup(setup)
@@ -171,22 +203,8 @@ def configure_room(state, db, *, setup=None, rng=None):
     if MODE_MAPS[setup['mode']] in BOT_MAPS:
         if room['tank_test']:
             room.update(map_id=7,mode=2,room_type=2,name='Phòng test tank - Việt Dã')
-        elif MODE_MAPS[setup['mode']] in (7,9,10,37,170):
-            title={'occupy_desert':'Việt Dã','occupy_tomb':'Cổ Mộ','occupy_freight':'Trung Tâm Vận Chuyển','occupy_military':'Quân Khu Tử Thần','occupy_quicksand':'Vùng Cát Lún'}[setup['mode']]
-            room.update(map_id=MODE_MAPS[setup['mode']],mode=2,room_type=2,name=f'Chiếm cờ {title} - 1.000 điểm / 10 phút')
-        elif setup['mode']=='escort_bomb':
-            room.update(map_id=70,mode=1,room_type=2,name='Hộ tống xe bom - về đích / 15 phút')
-        elif setup['mode']=='death_city':
-            room.update(map_id=40,mode=4,room_type=2,name='Sinh Tử Thành Tận Thế - thắng 2 vòng')
-        elif setup['mode']=='death_mine':
-            room.update(map_id=30,mode=4,room_type=2,name='Sinh Tử Mỏ Khoáng Sụp Đổ - thắng 2 vòng')
-        elif setup['mode'] in ('base_town','base_mineral','base_ruins','base_polar'):
-            title={'base_town':'Thị Trấn Ánh Dương','base_mineral':'Tranh Đoạt Tinh Khoáng','base_ruins':'Di Tích Maya','base_polar':'Địa Cực Dota'}[setup['mode']]
-            room.update(map_id=MODE_MAPS[setup['mode']],mode=1,room_type=2,name=f'Phá nhà {title} - 15 phút')
         else:
-            title={'pk_mine':'Khu Mỏ Phóng Xạ','pk_fortress':'Pháo Đài Không Gian','pk_polar':'Tiền Đồn Cực Địa','pk_lightning':'Điện Chớp Sấm Rền','pk_fastfood':'Quán Ăn Vui Vẻ','pk_snow':'Băng Thiên Tuyết Địa','pk_maya':'Lời Tiên Tri Maya','pk_robo':'Robo','pk_cow':'Dắt bò','pk_totem':'Vật Tổ'}[setup['mode']]
-            duration='3 phút 30 giây' if setup['mode'] in ('pk_totem','pk_polar') else '4 phút'
-            room.update(map_id=MODE_MAPS[setup['mode']],mode=3,room_type=2,name=f'PK {title} - 25 điểm / {duration}')
+            room.update(room_fields(setup['mode']))
         state['bots']=make_roster(setup,rng=rng,player_tank=state['tank_id'])
         state['bot_cosmetics_prepared']=True
     else:

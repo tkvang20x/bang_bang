@@ -30,8 +30,8 @@ Tài khoản có sẵn để bắt đầu:
 
 | Mục | Giá trị |
 |---|---|
-| Tài khoản | `html5_m5_xayda` |
-| Mật khẩu | `nxAZXXe5MzepFg` |
+| Tài khoản | `tkvang20x` |
+| Mật khẩu | _(hỏi chủ server; không ghi trong repo)_ |
 
 Đây là dữ liệu mẫu đi kèm. Nếu muốn dùng tài khoản riêng, tạo tài khoản trong web buff theo mục 5.
 

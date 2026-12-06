@@ -1,5 +1,7 @@
 // A single settings surface for the lobby and battle. It lives outside the
 // hidden lobby stage and inside the active fullscreen element when necessary.
+import {uiScale} from './m83_flash_layout.js';
+
 export function createSettingsSurface({document:doc=globalThis.document,width=726,height=510}={}) {
   const parent=doc.fullscreenElement||doc.body;
   const root=doc.createElement('div');root.className='m8-shell m85-settings-surface';
@@ -10,7 +12,9 @@ export function createSettingsSurface({document:doc=globalThis.document,width=72
   parent.append(root);
   const view=doc.defaultView;
   const resize=()=>{
-    const scale=Math.min(1,(root.clientWidth||view.innerWidth)/width,(root.clientHeight||view.innerHeight)/height);
+    // Match the lobby's scale (native 1000x600 frame), but always fit this panel.
+    const w=root.clientWidth||view.innerWidth,h=root.clientHeight||view.innerHeight;
+    const scale=Math.min(uiScale(Math.min(w/1000,h/600)),w/width,h/height);
     stage.style.width=`${width}px`;stage.style.height=`${height}px`;
     stage.style.transform=`translate(-50%, -50%) scale(${scale})`;
   };

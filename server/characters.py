@@ -24,6 +24,51 @@ def _json(value):
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
 
 
+TANK_MAX_LEVEL = 6
+
+
+def _maxed(record):
+    """Raise one tank record to the top level, the way a C203 advance resets it."""
+    if int(record.get('level', 1)) >= TANK_MAX_LEVEL:
+        return False
+    record.update(level=TANK_MAX_LEVEL, stth_level=0, stth_count=0, n_exp=0)
+    return True
+
+
+def _max_tank_levels(db):
+    """Local default: every owned tank, and every new character's tanks, is level 6.
+
+    Runs at startup inside the caller's write connection; already-maxed data
+    is left untouched, so repeated starts change nothing.
+    """
+    changed = set()
+    for profile, ident, data in db.execute('SELECT profile_id,uuid,data FROM garage').fetchall():
+        record = json.loads(data)
+        if _maxed(record):
+            db.execute('UPDATE garage SET data=? WHERE profile_id=? AND uuid=?', (_json(record), profile, ident))
+            changed.add(profile)
+    for profile, data in db.execute('SELECT profile_id,state FROM worlds').fetchall():
+        if profile not in changed:
+            continue
+        state = json.loads(data)
+        if not isinstance(state, dict) or 'tank_level' not in state:
+            continue
+        rows = [json.loads(r[0]) for r in db.execute('SELECT data FROM garage WHERE profile_id=?', (profile,))]
+        selected = (next((t for t in rows if t['uuid'] == state.get('selected_tank_uuid')), None)
+                    or next((t for t in rows if t['tank_id'] == state.get('tank_id')), None))
+        if selected and (state['tank_level'], state.get('tank_strength', 0)) != (selected['level'], selected['stth_level']):
+            state.update(tank_level=selected['level'], tank_strength=selected['stth_level'])
+            db.execute('UPDATE worlds SET state=? WHERE profile_id=?', (_json(state), profile))
+    row = db.execute('SELECT value FROM settings WHERE name=?', ('character_seed_v1',)).fetchone()
+    if row:
+        seed = json.loads(row[0])
+        if any([_maxed(t) for t in seed.get('tanks', [])]):
+            selected = next((t for t in seed['tanks'] if t['tank_id'] == seed['state'].get('tank_id')), None)
+            if selected and 'tank_level' in seed['state']:
+                seed['state'].update(tank_level=selected['level'], tank_strength=selected['stth_level'])
+            db.execute('UPDATE settings SET value=? WHERE name=?', (_json(seed), 'character_seed_v1'))
+
+
 def initialize():
     import inventory
     import cosmetic_shop
@@ -38,6 +83,8 @@ def initialize():
         db.execute('CREATE TABLE IF NOT EXISTS characters ('
                    'profile_id INTEGER PRIMARY KEY REFERENCES worlds(profile_id),'
                    'username TEXT UNIQUE NOT NULL REFERENCES users(username))')
+        # Before ranking: stars are counted from these garage levels.
+        _max_tank_levels(db)
         import military_rank
         military_rank.initialize_ranking(db)
         if db.execute('SELECT 1 FROM characters WHERE profile_id=?', (storage.PROFILE_ID,)).fetchone():

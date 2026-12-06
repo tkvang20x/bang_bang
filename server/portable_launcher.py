@@ -41,11 +41,20 @@ def health(url, instance):
         return False
 
 def open_pages(url):
-    for route in ('/html5/', '/admin/buff/'):
+    """Open the game itself; the buff page stays a printed link."""
+    game = url + '/html5/'
+    try:
+        opened = webbrowser.open(game, new=2)
+    except OSError:
+        opened = False
+    if not opened and hasattr(os, 'startfile'):
         try:
-            webbrowser.open(url + route, new=2)
+            os.startfile(game)
+            opened = True
         except OSError:
-            print('Mở trình duyệt tại:', url + route, flush=True)
+            pass
+    if not opened:
+        print('Không tự mở được trình duyệt. Mở thủ công:', game, flush=True)
 
 @contextlib.contextmanager
 def project_lock(directory):

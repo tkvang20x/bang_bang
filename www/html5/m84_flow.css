@@ -17,3 +17,5 @@
 .m84-cancel-label{font-size:10px;text-align:center;line-height:20px}
 .m84-find-status{font:12px/18px Tahoma,Arial,sans-serif;text-align:center;white-space:normal}
 .m84-native-chat button[aria-disabled=true],.m84-native-sidebar button[aria-disabled=true],.m84-room-card button[aria-disabled=true]{cursor:default}
+.m84-room-map-select{box-sizing:border-box;font:700 12px/18px Tahoma,Arial,sans-serif;color:#fff;background:rgba(8,32,52,.82);border:1px solid #6fc3ff;border-radius:4px;padding:0 4px;cursor:pointer;z-index:3}
+.m84-room-map-select:focus-visible{outline:2px solid #ffd54a;outline-offset:1px}.m84-room-map-select:disabled{opacity:.6;cursor:default}.m84-room-map-select option{background:#0d2a40;color:#fff}

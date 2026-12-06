@@ -97,6 +97,7 @@ export class M81337Connection extends M81332Connection{
     const room=this.currentManagedRoom(),setup=this.state.play.setup;
     return this.roomCommand('add_bot',{camp,level:Number(setup?.enemies?.[0]||setup?.allies?.[0]||5),revision:room.revision});
   }
+  setRoomMap(room_mode){const room=this.currentManagedRoom();return this.roomCommand('map',{room_mode,revision:room.revision});}
   setRoomBotAI(camp,bot_ai){const room=this.currentManagedRoom();return this.roomCommand('bot_policy',{camp,bot_ai,revision:room.revision});}
   inviteRoomPlayer(account_id,camp){this.currentManagedRoom();return this.roomCommand('invite',{account_id,camp});}
   acceptRoomInvitation(invite_id){this.requireNoRankQueue();return this.roomCommand('accept',{invite_id});}

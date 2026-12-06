@@ -394,7 +394,8 @@ export function visualPosition(actor, now) {
     if (motion.turnsBody !== false) bodyFacingCommand = bodyCommand(motion);
     motionStartedAt = motion.startedAt; motionEndsAt = motion.endsAt; throwType = motion.throwType ?? null;
     predicted = motion.predicted; moveType = motion.moveType;
-    moving = now < motion.endsAt;
+    // A correction glide is not walking: no tread/body walk animation.
+    moving = now < motion.endsAt && !motion.correction;
     nativeMoveActive = moving && motion.nativeMove !== false;
     if (moving) break;
   }
@@ -412,6 +413,29 @@ function settleMotion(actor, now) {
     if (actor.motion.turnsBody !== false) actor.bodyFacingCommand = bodyCommand(actor.motion);
     actor.motion = actor.moveQueue.shift() ?? null;
   }
+}
+
+/* Authoritative stops (stun, root, server-side blocking) used to teleport the
+ * tank from its drawn pose to the server pose: a visible hitch whenever a
+ * predicted/interpolated step was in flight. Small corrections now glide.
+ * Presentation only: actor.position is already the authoritative pose. */
+const CORRECTION_GLIDE_MAX_PX = 72;
+const CORRECTION_GLIDE_MS = 110;
+
+function glideCorrection(actor, from, now) {
+  const to = actor.position;
+  const distance = Math.hypot(to.x - from.x, to.y - from.y);
+  if (!(distance > 0.5) || distance > CORRECTION_GLIDE_MAX_PX) return;
+  const bodyDirection = actor.bodyDirection ?? from.bodyDirection ?? 8;
+  actor.motion = {from: point(from.x, from.y), to: clone(to), speed: null, startedAt: now,
+    endsAt: now + CORRECTION_GLIDE_MS, durationMs: CORRECTION_GLIDE_MS, moveType: 5,
+    direction: bodyDirection, bodyDirection, predicted: false, turnsBody: false,
+    nativeMove: false, correction: true};
+}
+
+/** Drop an in-flight correction glide so new authoritative motion starts at once. */
+function finishCorrection(actor) {
+  if (actor.motion?.correction) { actor.motion = actor.moveQueue.shift() ?? null; }
 }
 
 function cancelMotion(actor, pos) {
@@ -439,6 +463,7 @@ function handleMove(state, move, now) {
     const before = visualPosition(actor, now);
     setVerifiedPosition(actor, move.x, move.y, now, 'server-stop');
     cancelMotion(actor, {...before, x: move.x, y: move.y});
+    glideCorrection(actor, before, now);
     if (before.nativeMoveActive) stopBodyAnimation(actor, now, 'server-stop', state.presentationOrder);
     state.diagnostics.authoritativeStops += 1; return;
   }
@@ -447,6 +472,7 @@ function handleMove(state, move, now) {
   // Ordinary self walking is locally projected by Flash and has no positive
   // C501 ACK in the present server. Never use it to undo an active local step.
   if (move.objectId === state.selfObjectId && !forced && move.moveType !== 5) return;
+  finishCorrection(actor);
   settleMotion(actor, now);
   if (forced) {
     const from = visualPosition(actor, now), to = point(move.x, move.y);
@@ -462,7 +488,9 @@ function handleMove(state, move, now) {
   const delta = MOVE_DIRECTIONS[move.direction];
   if (!delta) return;
   if (move.direction === 8 || move.speed <= 0) {
-    cancelMotion(actor, {...visualPosition(actor, now), x: move.x, y: move.y});
+    const drawn = visualPosition(actor, now);
+    cancelMotion(actor, {...drawn, x: move.x, y: move.y});
+    glideCorrection(actor, drawn, now);
     stopBodyAnimation(actor, now, 'direction-none', state.presentationOrder); return;
   }
   const from = point(move.x, move.y), to = point(move.x + delta[0] * 24, move.y + delta[1] * 24);
@@ -998,6 +1026,8 @@ export function beginPredictedStep(state, direction, now, geometry) {
   if (controls.movementBlocked || controls.unknownTemplates.length
       || (geometry.canMoveActor && geometry.canMoveActor(actor, state, now) !== true)) return null;
   if (controls.chaos) direction = (direction + 4) % 8;
+  // A step must start at the authoritative pose: end any correction glide now.
+  finishCorrection(actor);
   settleMotion(actor, now);
   if (actor.motion) return null;
   const start = visualPosition(actor, now);
@@ -1055,7 +1085,10 @@ export function nativeControlFlags(actor, buffCatalog, now, skillCatalog = {}) {
     hardBlocked: !actor || actor.dead || actor.removed || actor.hp <= 0,
     blockedSlots: [], chaos: false, invisible: false, sneak: false, revealed: false,
     disappeared: false, cannonLocked: false, flying: false, staticState: false,
-    autoMove: false, ready: false, unknownTemplates: []};
+    autoMove: false, ready: false, unknownTemplates: [],
+    // Presentation hint for the stun indicator (effect 30). Timing is known only
+    // when the server sent a duration for this client (self/local timers).
+    stunned: false, stunStartedAt: null, stunEndsAt: null};
   if (!actor) return flags;
   const banned = new Set();
   for (const buff of Object.values(actor.buffs ?? {})) {
@@ -1080,6 +1113,12 @@ export function nativeControlFlags(actor, buffCatalog, now, skillCatalog = {}) {
     // The current server silently ignores C501 on stun/charm/root. Do not
     // create a local step in these cases and wait for a correction that cannot arrive.
     if ([30, 36, 62].includes(effect)) flags.movementBlocked = true;
+    if (effect === 30) {
+      flags.stunned = true;
+      const started = Number(buff.receivedAt), ends = Number(buff.expiresAt);
+      if (Number.isFinite(started) && (flags.stunStartedAt == null || started < flags.stunStartedAt)) flags.stunStartedAt = started;
+      if (Number.isFinite(ends) && ends > started && (flags.stunEndsAt == null || ends > flags.stunEndsAt)) flags.stunEndsAt = ends;
+    }
     if ([30, 62].includes(effect)) flags.attackBlocked = true;
     if (effect === 35 || effect === 66) {
       const mask = Number(row.fEffectValB) || 0;

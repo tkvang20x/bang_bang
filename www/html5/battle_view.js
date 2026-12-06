@@ -59,6 +59,79 @@ export function actorNameVisible(catalog, actor) {
   return !ai || Number(ai.isShowName) === 1;
 }
 
+/* --- Stun indicator (presentation only) --------------------------------- */
+const STUN_APPEAR_MS = 140;
+const STUN_SPIN_MS = 1100;
+const STUN_GOLD = '#ffd84a', STUN_OUTLINE = '#5a3300';
+let stunStarPath = null;
+
+/** Overshoot pop for the first STUN_APPEAR_MS: 0.75 -> ~1.08 -> 1. */
+function stunPop(t) {
+  const s = 1.70158, u = t - 1;
+  return 0.75 + 0.25 * (1 + (s + 1) * u * u * u + s * u * u);
+}
+
+function starPath() {
+  if (stunStarPath || typeof Path2D !== 'function') return stunStarPath;
+  const path = new Path2D();
+  for (let i = 0; i < 10; i += 1) {
+    const radius = i % 2 ? 2.7 : 6.4, angle = -Math.PI / 2 + i * Math.PI / 5;
+    const x = Math.cos(angle) * radius, y = Math.sin(angle) * radius;
+    if (i) path.lineTo(x, y); else path.moveTo(x, y);
+  }
+  path.closePath();
+  return stunStarPath = path;
+}
+
+/** Three stars orbiting an ellipse over the tank; front stars larger/brighter. */
+function drawStunStars(c, cx, cy, scale, alpha, clock) {
+  const path = starPath();
+  if (!path) return;
+  const rx = 25 * scale, ry = 8 * scale, turn = clock / STUN_SPIN_MS * Math.PI * 2;
+  const stars = [0, 1, 2].map(i => {
+    const angle = turn + i * Math.PI * 2 / 3;
+    return {x: cx + Math.cos(angle) * rx, y: cy + Math.sin(angle) * ry, depth: (Math.sin(angle) + 1) / 2, spin: angle * 1.5};
+  }).sort((a, b) => a.depth - b.depth);
+  c.save();
+  c.globalAlpha = 0.35 * alpha; c.strokeStyle = STUN_GOLD; c.lineWidth = 1.2;
+  c.beginPath(); c.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); c.stroke();
+  c.lineJoin = 'round';
+  for (const star of stars) {
+    const size = scale * (0.8 + 0.4 * star.depth);
+    c.save();
+    c.translate(star.x, star.y); c.rotate(star.spin); c.scale(size, size);
+    c.globalAlpha = alpha * (0.55 + 0.45 * star.depth);
+    c.lineWidth = 2 / size; c.strokeStyle = STUN_OUTLINE; c.stroke(path);
+    c.fillStyle = STUN_GOLD; c.fill(path);
+    c.restore();
+  }
+  c.restore();
+}
+
+/** Self-only banner above the skill bar: "CHOÁNG · 1.4s" with a draining bar. */
+function drawSelfStunBanner(c, width, height, flags, appear, now) {
+  const remaining = flags.stunEndsAt != null ? Math.max(0, flags.stunEndsAt - now) : null;
+  const total = remaining != null && flags.stunStartedAt != null ? flags.stunEndsAt - flags.stunStartedAt : null;
+  const text = remaining != null ? `CHOÁNG · ${(remaining / 1000).toFixed(1)}s` : 'CHOÁNG';
+  const x = width / 2, y = height - 150 + (1 - appear) * 10;
+  c.save();
+  c.globalAlpha = appear;
+  c.font = '800 15px Tahoma, Arial, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  const boxWidth = Math.max(112, c.measureText(text).width + 36), boxHeight = 30;
+  c.fillStyle = '#231600e8'; c.strokeStyle = STUN_GOLD; c.lineWidth = 1.5;
+  c.beginPath();
+  if (typeof c.roundRect === 'function') c.roundRect(x - boxWidth / 2, y - boxHeight / 2, boxWidth, boxHeight, 15);
+  else c.rect(x - boxWidth / 2, y - boxHeight / 2, boxWidth, boxHeight);
+  c.fill(); c.stroke();
+  if (total > 0) {
+    c.fillStyle = STUN_GOLD;
+    c.fillRect(x - boxWidth / 2 + 14, y + boxHeight / 2 - 5, (boxWidth - 28) * clamp(remaining / total, 0, 1), 2);
+  }
+  c.lineWidth = 3; c.strokeStyle = '#000000aa'; c.strokeText(text, x, y - 1);
+  c.fillStyle = '#ffe680'; c.fillText(text, x, y - 1);
+  c.restore();
+}
+
 export function battleActorEntities(catalog, state) {
   return [...Object.values(state.actors), ...Object.values(state.objects)
     .filter(object => aiNpcTemplate(catalog, object))];
@@ -239,7 +312,7 @@ export class BattleView {
       this.setRoboActive(false); this.roboWorld.clear(); this.roboHud.clear();
       this.geometry = null; this.prepared = null; this.combatSeen = null;
       this.spectator.reset(); this.teamHud.clear();
-      this.positions.clear(); this.buffFirstSeen.clear(); this.bodyTimelines.clear();
+      this.positions.clear(); this.buffFirstSeen.clear(); this.stunSeen?.clear(); this.bodyTimelines.clear();
       this.nativeBodies.clear(); this.companionClocks.clear(); this.skillNames?.reset();
       this.pveBossHud.reset();
       this.nativeStatuses.clear(); this.nativeSpeedTrails.clear(); this.nativeCannons.clear();
@@ -312,7 +385,7 @@ export class BattleView {
     if (this.combatSeen !== state) {
       this.recovery.clear();
       this.combatSeen = state; this.effects.reset(); this.sceneItems.reset();
-      this.positions.clear(); this.buffFirstSeen.clear(); this.bodyTimelines.clear();
+      this.positions.clear(); this.buffFirstSeen.clear(); this.stunSeen?.clear(); this.bodyTimelines.clear();
       this.nativeBodies.clear(); this.companionClocks.clear(); this.skillNames?.reset();
       this.pveBossHud.reset();
       this.nativeStatuses.clear(); this.nativeSpeedTrails.clear(); this.nativeCannons.clear();
@@ -422,6 +495,7 @@ export class BattleView {
       drawNativeTargeting(this,state,now);
       this.effects.offlinePve.draw(this,state,now);
       if (this.roboActive) { this.roboWorld.drawFloats(now); this.roboWorld.drawSelfMarker(state, now); }
+      this.drawStunIndicators(actors, state, now);
       const liveLinkKeys = new Set(this.linkDiagnostics.map(link => link.key));
       for (const key of this.linkFrames.keys()) if (!liveLinkKeys.has(key)) this.linkFrames.delete(key);
       const liveActorIds = new Set(actors.map(actor => actor.objectId));
@@ -925,6 +999,32 @@ export class BattleView {
         nativeLayer: Number(row.iBuffLayer), presentationSource: buff.presentationSource || 'native-buff',
       });
     }
+  }
+
+  /* Stun read-out drawn on the 2D overlay for every visible stunned tank.
+   * 71 native stun buffs have no szBuffSwf and most others reuse slow.swf, so
+   * stun was hard to tell apart. Vector-only (no image loads), so it can never
+   * stall a frame; respects prefers-reduced-motion by not spinning. */
+  drawStunIndicators(actors, state, now) {
+    const c = this.context, catalog = this.prepared.catalog, zoom = this.camera.zoom || 1;
+    this.stunSeen ??= new Map();
+    this.reducedMotion ??= globalThis.matchMedia?.('(prefers-reduced-motion: reduce)') ?? false;
+    const still = Boolean(this.reducedMotion?.matches), live = new Set();
+    let self = null;
+    for (const actor of actors) {
+      if (!actor || actor.dead || actor.removed || actor.hp <= 0) continue;
+      const flags = nativeControlFlags(actor, catalog.buffs, now, catalog.skills);
+      if (!flags.stunned) continue;
+      const key = `${actor.objectId}:${actor.lifeEpoch}`; live.add(key);
+      if (!this.stunSeen.has(key)) this.stunSeen.set(key, now);
+      const appear = clamp((now - this.stunSeen.get(key)) / STUN_APPEAR_MS, 0, 1);
+      const position = visualPosition(actor, now), screen = this.screenPoint(position.x, position.y - 44);
+      if (screen.x < -60 || screen.x > this.width + 60 || screen.y < -60 || screen.y > this.height + 60) continue;
+      drawStunStars(c, screen.x, screen.y, zoom * stunPop(appear), appear, still ? 0 : now);
+      if (actor.objectId === state.selfObjectId) self = {flags, appear};
+    }
+    for (const key of this.stunSeen.keys()) if (!live.has(key)) this.stunSeen.delete(key);
+    if (self) drawSelfStunBanner(c, this.width, this.height, self.flags, self.appear, now);
   }
 
   sortWeight(object) {

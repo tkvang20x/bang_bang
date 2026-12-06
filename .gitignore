@@ -21,3 +21,5 @@ __pycache__/
 /protocol_*.json
 /data/*test*.sqlite3
 **/provenance/
+# Local database backups (contain account data).
+/data/backup-*/

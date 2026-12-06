@@ -278,6 +278,15 @@ class MultiplayerGate:
         self.started_room = room['room_id']
         self.conn.settimeout(.02)
 
+    def _remember_room_mode(self, mode):
+        """Make the owner's next room default to the map chosen in this room."""
+        try:
+            setup = bot_setup.load_setup(self.db)
+            if setup['mode'] != mode:
+                bot_setup.save_setup(dict(setup, mode=mode))
+        except (ValueError, KeyError) as exc:
+            log.warning('Cannot remember room mode %s for %s: %s', mode, self.profile, exc)
+
     def _create(self, payload=None):
         self._refresh_profile()
         setup = bot_setup.load_setup(self.db)
@@ -548,6 +557,8 @@ class MultiplayerGate:
                 self._refresh_profile(freeze=request['action'] == 'rank_queue')
                 bot = self._add_bot(request) if request['action'] == 'add_bot' else None
                 reply = self.hub.command(self.profile, self.generation, request, bot=bot)
+                if request['action'] == 'map' and reply.get('ok'):
+                    self._remember_room_mode(request['room_mode'])
                 self._send([(REPLY, encode_reply(reply))])
                 self.poll(force=True)
             except (ValueError, KeyError) as exc:
