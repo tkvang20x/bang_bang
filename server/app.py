@@ -252,6 +252,12 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 class Server(ThreadingHTTPServer):
+    # socketserver's default listen backlog is 5. Two players loading the
+    # client fetch hundreds of assets at once: Windows refuses the overflow
+    # (ERR_CONNECTION_REFUSED / "Failed to fetch"), Linux drops SYNs and the
+    # browser retries 1-3 s later.
+    request_queue_size = 256
+
     def handle_error(self, request, client_address):
         log.exception('[http] Request failed from %s', client_address)
 
