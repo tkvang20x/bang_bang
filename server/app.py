@@ -36,7 +36,8 @@ HASHED_QUERY = re.compile(r"v=[0-9a-fA-F]{64}")
 GZIP_SUFFIXES = (".json", ".js", ".css", ".html", ".xml", ".svg", ".txt")
 GZIP_MIN_BYTES = 2048
 _GZIP_CACHE: dict[str, tuple[int, int, bytes]] = {}
-_GZIP_LOCK = threading.Lock()
+_GZIP_LOCKS: dict[str, threading.Lock] = {}
+_GZIP_LOCKS_GUARD = threading.Lock()
 _ANSWERED = object()
 DATA = ROOT / "data"
 
@@ -75,7 +76,45 @@ def _character_in_use(username: str, grace: float = 2.0) -> bool:
     return False
 
 
+def gzip_body(path: str, stat: os.stat_result) -> bytes:
+    """Compressed bytes of one file, built once per (mtime, size).
+
+    Locked per path: compressing a 60 MB catalog must not hold up the many
+    small module requests of the same page load."""
+    with _GZIP_LOCKS_GUARD:
+        lock = _GZIP_LOCKS.setdefault(path, threading.Lock())
+    with lock:
+        entry = _GZIP_CACHE.get(path)
+        if not entry or entry[0] != stat.st_mtime_ns or entry[1] != stat.st_size:
+            with open(path, "rb") as source:
+                entry = (stat.st_mtime_ns, stat.st_size, gzip.compress(source.read(), 6, mtime=0))
+            _GZIP_CACHE[path] = entry
+        return entry[2]
+
+
+def warm_gzip_cache() -> None:
+    """Compress the client's text files after a (re)start, smallest first, so
+    the first visitors after a deploy don't wait for compression."""
+    root = WWW / "html5"
+    try:
+        files = sorted((p for p in root.iterdir() if p.is_file() and p.suffix.lower() in GZIP_SUFFIXES),
+                       key=lambda p: p.stat().st_size)
+        for file in files:
+            stat = file.stat()
+            if stat.st_size >= GZIP_MIN_BYTES:
+                gzip_body(str(file), stat)
+    except Exception:
+        log.exception("[http] gzip warm-up failed")
+
+
 class Handler(SimpleHTTPRequestHandler):
+    # Keep-alive: the client loads ~300 modules/stylesheets/catalogs; one TCP
+    # connection per file (HTTP/1.0) cost a round trip each. Every response
+    # here carries Content-Length; non-GET/HEAD requests still close (see
+    # end_headers), and the WebSocket upgrade sets its own timeout/close.
+    protocol_version = "HTTP/1.1"
+    timeout = 20  # idle keep-alive connections release their thread
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(WWW), **kwargs)
 
@@ -106,13 +145,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return _ANSWERED
             except (TypeError, ValueError, IndexError, OverflowError):
                 pass
-        with _GZIP_LOCK:
-            entry = _GZIP_CACHE.get(path)
-            if not entry or entry[0] != stat.st_mtime_ns or entry[1] != stat.st_size:
-                with open(path, "rb") as source:
-                    entry = (stat.st_mtime_ns, stat.st_size, gzip.compress(source.read(), 6, mtime=0))
-                _GZIP_CACHE[path] = entry
-        body = entry[2]
+        body = gzip_body(path, stat)
         self.send_response(200)
         self.send_header("Content-Type", self.guess_type(path))
         self.send_header("Content-Encoding", "gzip")
@@ -129,6 +162,10 @@ class Handler(SimpleHTTPRequestHandler):
     def end_headers(self) -> None:
         parsed = urlparse(getattr(self, 'path', ''))
         path = parsed.path
+        if getattr(self, 'command', None) not in ('GET', 'HEAD') and getattr(self, '_status', 0) != 101:
+            # A POST handler may answer without reading its whole body.
+            self.send_header('Connection', 'close')
+            self.close_connection = True
         import admin_buff
         if (getattr(self, 'command', None) in ('GET', 'HEAD') and getattr(self, '_status', 200) in (200, 304)
                 and HASHED_QUERY.fullmatch(parsed.query or '')):
@@ -410,6 +447,7 @@ def main() -> None:
         return
 
     log.info(f"[http] http://{args.bind}:{args.port}/  www={WWW}")
+    threading.Thread(target=warm_gzip_cache, name="gzip-warm", daemon=True).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

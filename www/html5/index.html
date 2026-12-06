@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="./battle.css?v=m81345-inventory-click-fix-9e251171f0314e86641a">
   <link rel="stylesheet" href="./m7_robo_hud.css?v=m81345-inventory-click-fix-9e251171f0314e86641a">
   <link rel="stylesheet" href="./m7_battle.css?v=m81345-inventory-click-fix-9e251171f0314e86641a">
-  <link rel="stylesheet" href="./m8.css?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="stylesheet" href="./m8.css?v=m81347-pk5-smooth-1">
   <link rel="stylesheet" href="./m8_account.css?v=m81345-inventory-click-fix-9e251171f0314e86641a">
   <link rel="stylesheet" href="./m81_native_panel.css?v=m81345-inventory-click-fix-9e251171f0314e86641a">
   <link rel="stylesheet" href="./m81_shop_confirmation.css?v=m81345-inventory-click-fix-9e251171f0314e86641a">
@@ -179,7 +179,7 @@
     "./m85_settings_host.js": "./m85_settings_host.js?v=m81345-ui-stun-1",
     "./m85_tank_ui.js": "./m85_tank_ui.js?v=m81345-inventory-click-fix-9e251171f0314e86641a",
     "./m86_loading.js": "./m86_loading.js?v=m81345-inventory-click-fix-9e251171f0314e86641a",
-    "./m86_postmatch.js": "./m86_postmatch.js?v=m81345-ui-stun-1",
+    "./m86_postmatch.js": "./m86_postmatch.js?v=m81347-pk5-smooth-1",
     "./m88_crystal_reward_layout.js": "./m88_crystal_reward_layout.js?v=m81345-inventory-click-fix-9e251171f0314e86641a",
     "./m88_guild_assets.js": "./m88_guild_assets.js?v=m81347-pk5-smooth-1",
     "./m88_tank_level_fx.js": "./m88_tank_level_fx.js?v=m81345-inventory-click-fix-9e251171f0314e86641a",
@@ -196,7 +196,7 @@
     "./m8_garage.js": "./m8_garage.js?v=m81347-pk5-smooth-1",
     "./m8_meta_protocol.js": "./m8_meta_protocol.js?v=m81345-inventory-click-fix-9e251171f0314e86641a",
     "./m8_meta_state.js": "./m8_meta_state.js?v=m81345-inventory-click-fix-9e251171f0314e86641a",
-    "./m8_ui.js": "./m8_ui.js?v=m81345-inventory-click-fix-9e251171f0314e86641a",
+    "./m8_ui.js": "./m8_ui.js?v=m81347-pk5-smooth-1",
     "./m8_ui_helpers.js": "./m8_ui_helpers.js?v=m81345-inventory-click-fix-9e251171f0314e86641a",
     "./net.js": "./net.js?v=m81345-inventory-click-fix-9e251171f0314e86641a",
     "./protocol.js": "./protocol.js?v=m81345-inventory-click-fix-9e251171f0314e86641a",
@@ -214,6 +214,141 @@
   }
 }
   </script>
+  <!-- modulepreload:begin -->
+  <link rel="modulepreload" href="./app.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m81337_connection.js?v=m81346-room-map-1">
+  <link rel="modulepreload" href="./m8_assets.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m8_ui.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./battle_view.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m6_control_contract.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81332_economy_connection.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81337_rooms_protocol.js?v=m81346-room-map-1">
+  <link rel="modulepreload" href="./m7_assets.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m7_robo_hud.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m8_ui_helpers.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m82_menu_animation.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m83_tank_presentation.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m83_battle_halo.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m8132_selection_preview.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81314_assets.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m6_assets.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m81314_presentation.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m81318_crystal_art.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81319_tanks.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m81328_icons.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m81330_assets.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m81331_locale.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m81333_skins.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m81333_lac_skin.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m81334_skins.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m81335_skins.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m81335_icons.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m81338_level_looks.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m84_flow.js?v=m81346-room-map-1">
+  <link rel="modulepreload" href="./m81_selection_info.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81_native_panel.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81_flow_layout.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m86_loading.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m8_meta_state.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m8_flow_state.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81_settings.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m85_settings_host.js?v=m81345-ui-stun-1">
+  <link rel="modulepreload" href="./m82_menu_audio.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m82_selection_extras.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m83_flash_layout.js?v=m81345-ui-stun-1">
+  <link rel="modulepreload" href="./m83_chrome.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m810_modes.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m81314_pve.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81330_worldboss_ui.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81330_protocol.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81337_rooms_ui.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./sprite_surface.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./battle_geometry.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./battle_input.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./combat_state.js?v=m81345-ui-stun-1">
+  <link rel="modulepreload" href="./battle_effects.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./battle_timeline.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./spectator.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./battle_team.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./team_hud_state.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./scene_items.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./tank_appearance.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m6_visuals.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m6_audio.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m7_robo_camera.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m7_robo_world.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m71_body_display.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m7_skill_presentation.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m7_skill_names.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m72_status_presentation.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m72_speed_trail.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m72_cannon_presentation.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m84_battle_recovery.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m86_postmatch.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m89_pk_maps.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m810_objectives.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m810_targeting.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81314_companion_render.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81315_pve_hud.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81314_protocol.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81330_worldboss_hud.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81332_visual_fixes.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81330_connection.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81332_economy_protocol.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./protocol.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./sixcube.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81_native_keycaps.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m71_kill_banner.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m85_tank_ui.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m811_death.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m82_swf_player.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m83_effect_timeline.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81314_file_timeline.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./battle_assets.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m88_guild_assets.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m81336_timegoddess_fx.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m81336_magneto_fx.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./m813_ranked.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81330_room_layout.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81316_result_art.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81_input_options.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m85_settings_assets.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81314_state.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81316_panel_art.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81314_companion_math.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81317_pve_tip_data.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81318_pve_art.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81327_pve_room.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81330_state.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m72_sprite_filters.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m7_body_motion.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m6_announcer.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81323_pve_effects.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m7_robo_floats.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81314_result.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81329_connection.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81327_pve_room_art.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81314_connection.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81329_mail_protocol.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m8_connection.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./room_protocol.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81_guild_ack.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m4.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m8_crystal_state.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m8_account_state.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m8_meta_protocol.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m8_account_protocol.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m8_crystal_protocol.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81345_shop_transactions.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m3.js?v=m81347-pk5-smooth-1">
+  <link rel="modulepreload" href="./combat_protocol.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./m81345_shop_protocol.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./net.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./scene_protocol.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./protocol_m8.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./protocol_m4.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <link rel="modulepreload" href="./protocol_m3.js?v=m81345-inventory-click-fix-9e251171f0314e86641a">
+  <!-- modulepreload:end -->
 </head>
 <body>
   <div id="m8-shell"></div>

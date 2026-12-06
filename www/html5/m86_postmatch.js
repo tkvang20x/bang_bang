@@ -3,6 +3,7 @@ import {uiScale} from './m83_flash_layout.js';
 import {M8UIAssets} from './m8_assets.js';
 import {characterProgress} from './m83_chrome.js';
 import {pveResultModel,renderPveResults,renderPveEvaluation,preloadPveResultArt,PVE_RESULT_BITMAPS} from './m81314_result.js';
+const POSTMATCH_PRELOAD_DELAY_MS=8000;
 
 const finite = value => Number.isFinite(Number(value)) ? Number(value) : 0;
 const id = value => Math.max(0, Math.trunc(finite(value)));
@@ -339,9 +340,15 @@ export class M86Postmatch {
       this.portraits[name]=ui?.assets?.[name];
     // Decoding starts on scene entry/setup, so a final blow never reveals blank
     // first frames while a large native title atlas is downloading.
-    this.preload=Promise.all([...Object.values(this.catalog?.assets||{}),...PVE_RESULT_BITMAPS].filter(asset=>asset.width&&asset.height).map(asset=>{
-      const image=new Image();image.src=asset.url;return image.decode().catch(()=>{});
-    }));
+    // The result titles are tens of MB: warm them once the lobby has settled
+    // (idle, a few seconds in) so they never compete with login/lobby art.
+    const assets=[...Object.values(this.catalog?.assets||{}),...PVE_RESULT_BITMAPS].filter(asset=>asset.width&&asset.height);
+    this.preload=new Promise(resolve=>setTimeout(()=>{
+      const start=()=>resolve(Promise.all(assets.map(asset=>{
+        const image=new Image();image.src=asset.url;return image.decode().catch(()=>{});
+      })));
+      if(typeof requestIdleCallback==='function')requestIdleCallback(start,{timeout:5000});else start();
+    },POSTMATCH_PRELOAD_DELAY_MS));
   }
   asset(key){return this.catalog?.assets?.[key]||this.ui?.assets?.get?.(key)||null;}
   art(key,x=0,y=0,width=null,height=null,alt='') {

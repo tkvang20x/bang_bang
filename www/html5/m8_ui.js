@@ -47,7 +47,12 @@ export class M8UI {
     this.roomInvitations=createRoomInvitationBanner(this);this.stage.append(this.roomInvitations.root);
     this.viewport.append(this.stage);host.replaceChildren(this.viewport);
     this.resizeObserver=new ResizeObserver(()=>this.resize());this.resizeObserver.observe(host);this.resize();
-    this.content.append(element('h1','BANG BANG','m8-boot-title'),note('Đang tải giao diện…','m8-boot-note'));
+    // Sign-in needs no catalog: offer it at once and keep loading behind it.
+    // The lobby (or the full login screen) replaces it when assets are ready.
+    this.back.hidden=true;
+    this.buildLoginForm();
+    this.bootNote=note('Đang tải giao diện…','m8-boot-note m8-boot-inline');
+    this.loginButton.closest('form').append(this.bootNote);
     this.ready=this.assets.load().then(()=>{this.loaded=true;this.buildChrome();this.navigate(this.state?.phase==='ready'?'lobby':'login');this.update(this.state);})
       .catch(error=>{this.status.textContent=error.message;this.content.append(actionButton('Tải lại',()=>location.reload()));});
     this.clock=setInterval(()=>this.updateCountdown(),200);
@@ -240,7 +245,13 @@ export class M8UI {
         ||this.settingsScope.phase!==state.play.phase))this.closeSettings?.(false);
     this.settingsController?.update(state);
     this.roomInvitations.update();
-    if(!this.loaded)return;
+    if(!this.loaded){
+      if(this.screen==='boot'){
+        this.syncLoginForm(state);
+        setText(this.status,state.phase==='ready'?'':(state.message||''));this.status.hidden=!this.status.textContent;
+      }
+      return;
+    }
     const phase=state.play.phase;
     const inBattle=phase==='scene'&&state.phase==='ready';
     this.host.hidden=inBattle;this.assets.setEnabled(!inBattle);this.menuAudio.setActive(!inBattle);
@@ -267,8 +278,7 @@ export class M8UI {
     if(this.underlayScreen==='lobby')this.updateLobby();
     if(this.underlayScreen==='room')this.updateRoom();
     if(this.screen==='login') {
-      this.loginButton.disabled=busyPhases.has(s.phase);this.loginUser.disabled=this.loginButton.disabled;
-      this.loginPassword.disabled=this.loginButton.disabled;return;
+      this.syncLoginForm(s);return;
     }
     if(this.screen==='lobby')this.updateLobby();
     if(this.screen==='hall')this.updateHall();
@@ -284,6 +294,11 @@ export class M8UI {
   }
   buildLogin() {
     this.content.append(this.art('lobby.background',0,0,{width:1000,height:600}),this.art('lobby.platform',0,0));
+    this.buildLoginForm();
+  }
+  buildLoginForm() {
+    // Keep what was typed on the early (boot) form when the full screen opens.
+    const typedUser=this.loginUser?.value||'',typedPassword=this.loginPassword?.value||'';
     const box=place(element('form',null,'m8-login m8-panel'),320,110,360,340);
     box.append(element('h1','BANG BANG'),element('p','Đăng nhập để vào sảnh','m8-subtitle'));
     this.loginUser=textInput('',{placeholder:'Tài khoản',maxLength:32});this.loginUser.autocomplete='username';
@@ -292,8 +307,16 @@ export class M8UI {
     this.loginPassword.required=true;this.loginPassword.dataset.testid='m8-password';
     this.loginButton=actionButton('Vào game',null,{className:'primary',testId:'m8-login'});this.loginButton.type='submit';
     box.append(field('Tài khoản',this.loginUser),field('Mật khẩu',this.loginPassword),this.loginButton);
+    this.loginUser.value=typedUser;this.loginPassword.value=typedPassword;
+    this.syncLoginForm(this.state);
     box.onsubmit=event=>{event.preventDefault();const username=this.loginUser.value.trim(),password=this.loginPassword.value;
       this.loginPassword.value='';this.run(()=>this.client.login(username,password));};this.content.append(box);
+  }
+  syncLoginForm(state) {
+    if(!this.loginButton||!state)return;
+    this.loginButton.disabled=busyPhases.has(state.phase)||(!this.loaded&&state.phase==='ready');
+    this.loginUser.disabled=this.loginPassword.disabled=this.loginButton.disabled;
+    if(!this.loaded)setText(this.loginButton,state.phase==='ready'?'Đang tải sảnh…':busyPhases.has(state.phase)?'Đang đăng nhập…':'Vào game');
   }
   buildLobby() {
     this.lobbyKey='';

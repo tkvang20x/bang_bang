@@ -70,6 +70,13 @@ export class M8UIAssets {
     this.menuAnimations.motion?.addEventListener?.('change',this.onPortraitMotion);
   }
   async load() {
+    // Every later catalog is memoised per URL by its loader. Start them all
+    // now so their downloads/parsing overlap instead of running one after
+    // another below; the merge order and every validation stay unchanged.
+    for(const task of [loadPveCatalog(),loadM81319Tanks(),loadPvePresentation(''),loadM81328Icons(),
+      loadWorldBossCatalog(),loadM81331Locale(),loadM81333Skins(),loadM81333LacSkin(),loadM81334Skins(),
+      loadM81335Skins(),loadM81335Icons(),loadM81338LevelLooks()])task.catch(()=>{});
+    const haloRequest=fetch('./m812_halo_catalog.json',{cache:'no-cache'});haloRequest.catch(()=>{});
     const names=['m8_ui_catalog','m8_garage_catalog','m8_crystal_catalog','m8_account_catalog',
       'm7_robo_ui_catalog','m3_asset_catalog','m81_panel_catalog','m82_shell_catalog','m82_animation_catalog',
       'm83_presentation_catalog','m83_chrome_catalog','m84_crystal_catalog','m84_panels_catalog','m84_flow_catalog','m85_tank_catalog',
@@ -99,7 +106,7 @@ export class M8UIAssets {
     data.push(this.pve);
     const tanks=await loadM81319Tanks();this.m81319Tanks=hydrateM6Catalog(tanks.catalog);this.m81319TanksSha256=tanks.sha256;
     data.push(this.m81319Tanks);
-    const haloResponse=await fetch('./m812_halo_catalog.json',{cache:'no-cache'});
+    const haloResponse=await haloRequest;
     if(!haloResponse.ok)throw new Error('Không tải được giao diện vòng sáng.');
     this.haloPresentation=await haloResponse.json();
     if(this.haloPresentation.schemaVersion!==1)throw new Error('Giao diện vòng sáng không hợp lệ.');
