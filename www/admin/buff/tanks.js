@@ -25,12 +25,12 @@ async function api(path,{method='GET',body}={}){
 
 function showLocked(text=''){
   state.csrf='';$('workspace').hidden=true;$('unlock-panel').hidden=false;
-  $('session-status').textContent='Cục bộ · Đã khóa';$('session-status').classList.remove('is-ready');
+  $('session-status').textContent='Quản trị · Đã khóa';$('session-status').classList.remove('is-ready');
   say(text,text?'error':'','unlock-message');
 }
 async function showOpen(csrf){
   state.csrf=csrf;$('unlock-panel').hidden=true;$('workspace').hidden=false;
-  $('session-status').textContent='Cục bộ · Đã mở khóa';$('session-status').classList.add('is-ready');
+  $('session-status').textContent='Quản trị · Đã mở khóa';$('session-status').classList.add('is-ready');
   await load();
 }
 

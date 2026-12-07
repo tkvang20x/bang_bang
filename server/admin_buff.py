@@ -32,8 +32,10 @@ SESSION_SECONDS = 1800
 PREVIEW_SECONDS = 300
 _TOKEN = re.compile(r'^[0-9a-f]{64}$')
 _REQUEST_ID = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
+_PUBLIC_HOST = re.compile(r'[A-Za-z0-9.-]{1,253}(?::[1-9][0-9]{0,4})?|\[[0-9A-Fa-f:.]{2,45}\](?::[1-9][0-9]{0,4})?')
 _LOOPBACK_HOST = re.compile(r'(?:127\.0\.0\.1|localhost|\[::1\]):[1-9][0-9]{0,4}')
 _access = None
+_public = False  # --admin-public: reachable from any IP, still key-protected
 
 
 class AdminError(RewardError):
@@ -48,19 +50,23 @@ class Access:
             raise ValueError('Admin key must be a random 256-bit hex key')
         self.secret_hash = hashlib.sha256(secret.encode('ascii')).digest()
         self.sessions = {}
-        self.failures = []
+        self.failures = {}  # peer -> recent failure stamps (a stranger cannot lock the owner out)
         self.lock = threading.RLock()
 
-    def unlock(self, secret):
+    def unlock(self, secret, peer='local'):
         now = time.time()
         with self.lock:
-            self.failures = [stamp for stamp in self.failures if now - stamp < 60]
-            if len(self.failures) >= 5:
+            for key in list(self.failures):
+                self.failures[key] = [stamp for stamp in self.failures[key] if now - stamp < 60]
+                if not self.failures[key]:
+                    del self.failures[key]
+            if len(self.failures.get(peer, ())) >= 5:
                 raise AdminError(429, 'rate_limited', 'Đã nhập sai nhiều lần. Chờ một phút rồi thử lại.')
             valid = isinstance(secret, str) and _TOKEN.fullmatch(secret)
             hashed = hashlib.sha256(secret.encode('ascii')).digest() if valid else b''
             if not valid or not secrets.compare_digest(hashed, self.secret_hash):
-                self.failures.append(now)
+                if len(self.failures) < 4096:
+                    self.failures.setdefault(peer, []).append(now)
                 raise AdminError(401, 'unlock_failed', 'Khóa quản trị không đúng.')
             self._prune(now)
             if len(self.sessions) >= 8:
@@ -69,7 +75,7 @@ class Access:
             entry = dict(csrf=secrets.token_hex(32), expires_at=int(now) + SESSION_SECONDS,
                          previews={}, session_id=secrets.token_hex(16))
             self.sessions[hashlib.sha256(token.encode('ascii')).digest()] = entry
-            self.failures.clear()
+            self.failures.pop(peer, None)
             return token, entry
 
     def _prune(self, now):
@@ -133,9 +139,10 @@ def _safe_key_path(path):
     return path
 
 
-def enable(key_path=None):
+def enable(key_path=None, public=False):
     """Only called by the explicit CLI flag. Never print or log key contents."""
-    global _access
+    global _access, _public
+    _public = bool(public)
     path = _safe_key_path(key_path or storage.ROOT / 'data' / 'admin_buff.key')
     flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0)
     try:
@@ -201,7 +208,7 @@ def guard(handler, *, mutation=False):
         peer = ipaddress.ip_address(handler.client_address[0])
     except ValueError as exc:
         raise AdminError(403, 'local_only', 'Web quản trị chỉ mở trên máy chạy server.') from exc
-    if not peer.is_loopback:
+    if not peer.is_loopback and not _public:
         raise AdminError(403, 'local_only', 'Web quản trị chỉ mở trên máy chạy server.')
     host = _single(handler, 'Host', True)
     port = int(handler.server.server_address[1])
@@ -211,7 +218,12 @@ def guard(handler, *, mutation=False):
         allowed.update(('127.0.0.1', 'localhost', '[::1]'))
     # Any port on a loopback name: an SSH tunnel (ssh -L 29083:127.0.0.1:19083)
     # keeps DNS-rebinding protection because the name itself is loopback.
-    if host not in allowed and not _LOOPBACK_HOST.fullmatch(host):
+    # Public mode: the Host check guards loopback services against DNS
+    # rebinding; a public panel is reachable directly anyway. Origin/CSRF
+    # checks below still bind every mutation to the page's own origin.
+    if _public and _PUBLIC_HOST.fullmatch(host):
+        pass
+    elif host not in allowed and not _LOOPBACK_HOST.fullmatch(host):
         raise AdminError(403, 'host_invalid', 'Dùng đúng địa chỉ localhost hoặc 127.0.0.1 và cổng server.')
     origin = _single(handler, 'Origin', mutation)
     expected = ('https://' if secure else 'http://') + host
@@ -341,7 +353,7 @@ def handle(handler):
                 body = _json_body(handler)
                 if set(body) != {'secret'}:
                     raise AdminError(400, 'payload_invalid', 'Nhập khóa quản trị local.')
-                new_token, session = _access.unlock(body['secret'])
+                new_token, session = _access.unlock(body['secret'], handler.client_address[0])
                 if token:
                     _access.logout(token)
                 return _send(handler, 200, dict(ok=True, enabled=True, authenticated=True, version='m29',

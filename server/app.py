@@ -449,6 +449,8 @@ def main() -> None:
     parser.add_argument("--bind", default="0.0.0.0")
     parser.add_argument('--enable-admin-buff', action='store_true',
                         help='Explicitly enable loopback-only gift-mail admin; never grants on startup')
+    parser.add_argument('--admin-public', action='store_true',
+                        help='Serve the admin panel to any IP (still requires the admin key). Plain HTTP sends the key unencrypted')
     parser.add_argument('--admin-key-file', type=Path,
                         help='Private key file outside www; contents are never printed or logged')
     parser.add_argument("--log-level", choices=LEVELS, default="WARNING", type=str.upper,
@@ -456,6 +458,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.admin_key_file and not args.enable_admin_buff:
         parser.error('--admin-key-file requires --enable-admin-buff')
+    if args.admin_public and not args.enable_admin_buff:
+        parser.error('--admin-public requires --enable-admin-buff')
     configure(args.log_level)
     from cpp_backend import initialize as initialize_acceleration
     initialize_acceleration()
@@ -474,8 +478,9 @@ def main() -> None:
     tank_balance.initialize()
     if args.enable_admin_buff:
         import admin_buff
-        key_path = admin_buff.enable(args.admin_key_file)
-        print('[admin] Local gift-mail admin: http://127.0.0.1:' + str(args.port) + '/admin/buff/')
+        key_path = admin_buff.enable(args.admin_key_file, public=args.admin_public)
+        print('[admin] ' + ('PUBLIC admin (any IP, key required)' if args.admin_public else 'Local gift-mail admin') +
+              ': http://127.0.0.1:' + str(args.port) + '/admin/buff/')
         print('[admin] Operator key file (open locally, never share): ' + str(key_path))
     start_side_servers(args.html5_local, args.native_port)
     if not args.html5_local:
