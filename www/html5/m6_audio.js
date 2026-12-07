@@ -14,14 +14,20 @@ export function nativeSoundMix(position, space, normalFire = false) {
   return {gain: Math.max(.1, Math.min(1, gain)), pan: Math.max(-1, Math.min(1, dx / (width / 2)))};
 }
 
+// Stacking guard: many bullets/ticks on one tower or robot used to start the
+// same explosion sample dozens of times, heard as a continuous roar.
+export const SAME_SAMPLE_VOICES = 3;
+export const SAME_OBJECT_GAP_MS = Object.freeze({'map-npc-hp': 450, hit: 160, impact: 90, death: 1500});
+
 /** Browser audio consumes packet-derived triggers only. No gameplay decisions. */
 export class NativeBattleAudio {
   constructor(store, getSpace = () => null) {
     this.store = store; this.getSpace = getSpace;
     this.context = null; this.master = null; this.analyser = null; this.enabled = false;
     this.voices = new Map(); this.loops = new Map(); this.pendingLoops = new Map(); this.seen = new Set(); this.nextId = 0;
+    this.sampleVoices = new Map(); this.recentObjectSounds = new Map();
     this.history = []; this.generation = 0; this.stats = {played: 0, ended: 0, blocked: 0,
-      duplicates: 0, offscreen: 0, decodeFailures: 0, missing: 0, limited: 0, peak: 0, rms: 0,
+      duplicates: 0, throttled: 0, offscreen: 0, decodeFailures: 0, missing: 0, limited: 0, peak: 0, rms: 0,
       samplePeak: 0, sampleRms: 0, sampleTime: 0};
     // decodeAudioData is allowed while the context is suspended. It prepares
     // original audio before entering the scene; only a user gesture resumes it.
@@ -68,6 +74,7 @@ export class NativeBattleAudio {
     const key = eventKey == null ? null : `${this.generation}:${eventKey}:${source.sha256}`;
     if (key && this.seen.has(key)) { this.stats.duplicates += 1; return null; }
     if (loopId && this.pendingLoops.has(loopId)) return null;
+    if (!loopId && this.throttled(source.sha256, kind, objectId)) { this.stats.throttled += 1; return null; }
     if (key) {
       this.seen.add(key);
       if (this.seen.size > 4096) this.seen.delete(this.seen.values().next().value);
@@ -86,6 +93,7 @@ export class NativeBattleAudio {
     // Bound browser audio resources without merging distinct native casts.
     // Every refusal is counted, so a saturation test cannot report parity.
     if (this.voices.size >= 64) { this.stats.limited += 1; return null; }
+    if (!loopId && (this.sampleVoices.get(source.sha256) || 0) >= SAME_SAMPLE_VOICES) { this.stats.throttled += 1; return null; }
     const node = context.createBufferSource(), gain = context.createGain(), panner = context.createStereoPanner();
     node.buffer = buffer; node.loop = loopId != null;
     gain.gain.value = mix.gain; panner.pan.value = mix.pan;
@@ -95,11 +103,16 @@ export class NativeBattleAudio {
       sceneId: this.store.sceneId, startedAt, duration: buffer.duration, gain: mix.gain,
       pan: mix.pan, loopId, endedAt: null, stopped: false};
     this.voices.set(id, {node, gain, panner, record});
+    if (!loopId) this.sampleVoices.set(source.sha256, (this.sampleVoices.get(source.sha256) || 0) + 1);
     if (loopId) this.loops.set(loopId, id);
     this.history.push(record); if (this.history.length > 300) this.history.shift();
     node.onended = () => {
       record.endedAt = context.currentTime; this.stats.ended += 1;
-      node.disconnect(); gain.disconnect(); panner.disconnect(); this.voices.delete(id);
+      node.disconnect(); gain.disconnect(); panner.disconnect();
+      if (this.voices.delete(id) && !loopId) {
+        const left = (this.sampleVoices.get(record.sha256) || 1) - 1;
+        if (left > 0) this.sampleVoices.set(record.sha256, left); else this.sampleVoices.delete(record.sha256);
+      }
       if (loopId && this.loops.get(loopId) === id) this.loops.delete(loopId);
     };
     node.start(); this.stats.played += 1;
@@ -107,6 +120,20 @@ export class NativeBattleAudio {
     } finally {
       if (loopId && this.pendingLoops.get(loopId) === pendingLoop) this.pendingLoops.delete(loopId);
     }
+  }
+
+  /** Same sample on the same object inside its kind's gap is one sound. */
+  throttled(sha256, kind, objectId) {
+    const gap = SAME_OBJECT_GAP_MS[kind];
+    if (!gap) return false;
+    const now = performance.now(), slot = `${objectId ?? '-'}:${kind}:${sha256}`;
+    const last = this.recentObjectSounds.get(slot);
+    if (last != null && now - last < gap) return true;
+    this.recentObjectSounds.set(slot, now);
+    if (this.recentObjectSounds.size > 512) {
+      for (const [entry, at] of this.recentObjectSounds) if (now - at > 2000) this.recentObjectSounds.delete(entry);
+    }
+    return false;
   }
 
   stopLoop(loopId) {
@@ -131,6 +158,7 @@ export class NativeBattleAudio {
       try { voice.node.stop(); } catch { /* Already ended. */ }
     }
     this.loops.clear(); this.pendingLoops.clear(); this.seen.clear();
+    this.sampleVoices.clear(); this.recentObjectSounds.clear();
   }
 
   sample() {

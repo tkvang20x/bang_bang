@@ -10,6 +10,21 @@ const SHEET_HEADS=new Set([
 ]);
 export function selectionHeadIsSheet(asset){return SHEET_HEADS.has(asset?.sha256);}
 
+/** Team card (178x98) portrait for the tank-selection roster. Uses the same
+ * AvatarView portrait as the room cards so size is uniform across tanks and
+ * the equipped / master halo is drawn under the body. The halo is wider than
+ * the 200px avatar box (bounds +/-136), so the card clips it, not the avatar.
+ * `tank.level` must be the TANK level (the roster's `level` is the character).
+ */
+export const ROSTER_PORTRAIT=Object.freeze({size:110,left:34,top:-17});
+export function selectionRosterPortrait(assets,person){
+  const tank={...person,level:Number(person?.tankLevel)||1};
+  const portrait=assets.portraitForTank(tank,{size:ROSTER_PORTRAIT.size,animate:true});
+  portrait.classList.add('m81-selection-head','m8132-roster-portrait');
+  Object.assign(portrait.style,{position:'absolute',left:`${ROSTER_PORTRAIT.left}px`,top:`${ROSTER_PORTRAIT.top}px`});
+  return portrait;
+}
+
 /** Keep the complete movie/bitmap at its original aspect and frame rate.
  * Scale a fixed viewport once, not individual animation frames (no pumping).
  * Names start at y=74 in the 178x98 team card and remain outside this clip.

@@ -77,6 +77,7 @@ export class BattleEffects {
     this.normalClock = new NativeEffectClock();
     this.chargeSkills = new Map(); this.unstableSkills = new Map();
     this.pveMapMovies = new Set();
+    this.destroyedSounds = new Set(); this.deathSounds = new Map();
     this.offlinePve = new OfflinePveEffects();
     this.announcer = new NativeAnnouncerQueue(this.onSound);
   }
@@ -333,7 +334,18 @@ export class BattleEffects {
       // substitution used by BattleTool.getNpcDisplayId.
       const map = geometry.map || catalog.maps?.[String(state.mapId)];
       const npc = map?.npcTemplates?.[String(object.templateId)] || catalog.mapNPCs?.[String(object.templateId)];
-      resource = npc?.resources?.[event.hp > 0 ? 'szPartSound' : 'szAllSound'];
+      // Server HP packets also carry repair/heal ticks and zero-damage
+      // refreshes. Only real damage plays the partial-break sound, and the
+      // full-destruction sound plays once per object life.
+      if (event.hp > 0) {
+        if (!(event.delta < 0)) return;
+        resource = npc?.resources?.szPartSound;
+      } else {
+        const life = `${object.objectId}:${object.lifeEpoch ?? 0}`;
+        if (this.destroyedSounds.has(life)) return;
+        this.destroyedSounds.add(life);
+        resource = npc?.resources?.szAllSound;
+      }
     } else if (event.delta < 0 && (kind === 0 || kind === 5)) {
       if (kind === 5) {
         const npc = aiNpcTemplate(catalog, object);
@@ -361,6 +373,10 @@ export class BattleEffects {
     }
     // TankShadowDead sends exhibitId=0, so original SoundManager emits no
     // borrowed owner death sound. Normal tanks/NPCs use their base outlook.
+    // HP0 and NPC_REMOVE can both reach here for one death; one sound only.
+    const at = event.receivedAt ?? performance.now(), last = this.deathSounds.get(event.objectId);
+    if (last != null && at - last < 2500) return;
+    this.deathSounds.set(event.objectId, at);
     if (!shadow) this.onSound(catalog.appearances[String(baseExternalId)]?.szDeadMp3, event.position,
       {eventKey: `${event.id}:death`, kind: 'death', objectId: event.objectId, sourceSequence: event.sourceSequence});
   }

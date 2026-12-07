@@ -171,8 +171,12 @@ export class BattleView {
     const generation=this.client.generation,sceneGeneration=this.store.sceneGeneration;
     const current=()=>generation===this.client.generation&&scene===this.client.state.play.scene
       &&sceneGeneration===this.store.sceneGeneration;
-    await this.surface.prepareTextures(prepared.graphicsWarmUrls,this.store.images,{current,progress});
+    // Only the loading screen is visible: upload more texture work per frame
+    // (12ms keeps its DOM animation at ~30fps instead of 4ms per frame).
+    await this.surface.prepareTextures(prepared.graphicsWarmUrls,this.store.images,{current,progress,batchMs:12});
     if(!current())throw new DOMException('Đợt tải trận đã thay đổi.','AbortError');
+    // Result art (tens of MB) is warmed only once the battle is under way.
+    this.postmatch.warm?.();
     return prepared;
   }
   constructor(client, store, run) {

@@ -18,6 +18,7 @@ from combat_data import table_row, tank_stats, active_buff_effect_types
 from combat_geometry import actor_contact, circle_contact, point_at, rect_contact
 from combat_math import D, Shield, apply_damage, damage_amount, heal, quantize
 from combat_protocol import move_event, skill_event, scene, stop_move
+import tank_balance
 from battle_participants import human, private, other_viewers
 
 SUPPORTED_TANKS = {10000094, 10000097, 10000113, 10000056, 10000019, 10000001, 10000003, 10000029, 10000032, 10000033,
@@ -1328,7 +1329,8 @@ class TankActions:
                                                    -(D('.15') if school=='physical' and self.has_buff(358913,now) else D(0))
                                                    +(D('.5') if school=='physical' and self.has_buff(377121,now) else D(0))),
                                inverse_armor=inverse_armor,
-                               source_condition_multiplier=self.damage_bonus(target)*(1+D('.1')*self.burning_count(now) if self.info['tank_id']==10000105 else 1),
+                               source_condition_multiplier=self.damage_bonus(target)*(1+D('.1')*self.burning_count(now) if self.info['tank_id']==10000105 else 1)
+                                                           *(D(1) if reflected else tank_balance.multiplier(self.info.get('tank_id'),basic)),
                                incoming_bonus=(D('.3') if target.has_buff(303305,now) else D(0))
                                               +(D('.15') if target.has_buff(510841,now) else D(0))
                                               +(D('.1') if ((target.has_buff(381131,now) and target.has_buff(381132,now))

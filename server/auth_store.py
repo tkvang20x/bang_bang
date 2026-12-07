@@ -18,6 +18,9 @@ class Store:
         if not valid_user(db, username):
             return None, None
         token,cookie = secrets.token_hex(16),secrets.token_hex(16)
+        # Every lookup requires exp>=now, so expired rows are dead weight; each
+        # login/refresh mints a row, so purge them here to keep the table small.
+        db.execute('DELETE FROM sessions WHERE exp<?',(time.time(),))
         db.execute('INSERT INTO sessions VALUES (?,?,?,?)',(token,username,cookie,time.time()+300))
         return token,cookie
 

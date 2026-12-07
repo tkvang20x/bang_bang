@@ -11,6 +11,7 @@ import {M81Settings} from './m81_settings.js';
 import {createSettingsSurface} from './m85_settings_host.js';
 import {M82MenuAudio} from './m82_menu_audio.js';
 import {createSelectionExtras} from './m82_selection_extras.js';
+import {selectionRosterPortrait} from './m8132_selection_preview.js';
 import {flashOutsideLayout,outsideModalScreen} from './m83_flash_layout.js';
 import {FLASH_CURRENCIES,createFlashCharacterChrome,createNativeCurrency,nativeMenuFilters} from './m83_chrome.js';
 import {BATTLE_MAPS as PK_MAPS,isBattleMode as isPKMode,battleMapName as pkMapName} from './m810_modes.js';
@@ -171,7 +172,7 @@ export class M8UI {
     if(modal&&previousScreen==='pve'){
       this.pvePageController=this.controller;this.controller=null;
     }
-    this.controller?.dispose();this.controller=null;this.loadingView?.dispose();this.loadingView=null;this.selectionInfo?.dispose();this.selectionInfo=null;this.selectionExtras?.dispose();this.selectionExtras=null;this.selectionTileCleanups=[];this.createShade=null;this.createConfirm=null;this.findShade=null;
+    this.controller?.dispose();this.controller=null;this.loadingView?.dispose();this.loadingView=null;this.selectionInfo?.dispose();this.selectionInfo=null;this.selectionExtras?.dispose();this.selectionExtras=null;this.selectionTileCleanups=[];this.createShade=null;this.createConfirm=null;this.findShade=null;this.roomMapPicker=null;
     if(modal&&['lobby','hall','room','pve'].includes(previousScreen)){
       this.modalReturnFocus=document.activeElement;
       this.underlayStage=outsideStageSize(previousScreen);this.underlayScreen=previousScreen;
@@ -428,7 +429,19 @@ export class M8UI {
     }
     return buildNativeRoom(this);
   }
-  updateRoom() {return this.state?.play.room?.roomType===4?this.pveRoomController?.update(this.state):updateNativeRoom(this);}
+  updateRoom() {
+    if(this.state)this.warmBattle(this.state.flow.mapId,this.state.flow.roster);
+    return this.state?.play.room?.roomType===4?this.pveRoomController?.update(this.state):updateNativeRoom(this);
+  }
+  /** Idle warm-up of the battle catalogs and the likely map/roster art while
+   * the room or tank selection is open (HTTP cache only; no scene state). */
+  warmBattle(mapId,roster=[]) {
+    const characters=roster.filter(c=>c?.tankId).map(c=>({accountId:c.accountId,camp:c.camp,tankId:c.tankId,tankLevel:c.tankLevel,externalId:c.externalId}));
+    const key=JSON.stringify([mapId,characters]);if(!mapId||key===this.battleWarmKey)return;this.battleWarmKey=key;
+    const store=this.getBattleView?.()?.store;if(!store?.warmOutside)return;
+    const start=()=>{if(this.battleWarmKey===key)store.warmOutside({mapId,characters,accountId:this.state?.accountId});};
+    if(typeof requestIdleCallback==='function')requestIdleCallback(start,{timeout:2000});else setTimeout(start,300);
+  }
   buildSelection() {
     this.content.append(this.art('selection.background',-8,-8));
     this.selectionLeft=place(element('div',null,'m8-selection-roster'),2,36,178,490);
@@ -467,6 +480,7 @@ export class M8UI {
     this.selectionMap.alt=mapName(s.flow.mapId);
     const loadingRosterKey=JSON.stringify(s.flow.roster);
     if(this.loadingPreloadKey!==loadingRosterKey){this.loadingPreloadKey=loadingRosterKey;preloadLoadingRoster(this.assets,s);}
+    this.warmBattle(s.flow.mapId,s.flow.roster);
     this.selectionExtras?.update(s);
     const locked=s.flow.lockedAccountIds.includes(s.accountId),disabled=!!s.play.busy||locked;
     const query=this.selectionSearch.value.toLocaleLowerCase('vi');
@@ -488,9 +502,8 @@ export class M8UI {
         host.replaceChildren(...s.flow.roster.filter(c=>c.camp===camp).map(c=>{
           const card=element('article',null,'m8-selection-player');
           card.style.backgroundImage=`url("${this.assets.ui.assets[c.accountId===s.accountId?'selection.selfPlayer':camp===1?'selection.bluePlayer':'selection.redPlayer'].url}")`;
-          const head=this.assets.selectionHeadForTank(c,{animate:true});
-          if(head){head.classList.add('m81-selection-head');card.append(place(head,0,0));}
-          else {card.dataset.headFallback='native-swf-or-missing';card.append(place(this.assets.portraitForTank(c,{size:98}),40,0,98,98));}
+          // Same AvatarView as the room cards: uniform size and the halo.
+          card.append(selectionRosterPortrait(this.assets,c));
           card.append(place(element('strong',c.name),2,74,174,22));
           if(s.flow.lockedAccountIds.includes(c.accountId)){const cover=this.art('selection.gridCover',0,0);card.append(cover,place(element('span','✓ Đã chốt','m81-selection-locked'),12,33,154,25));}
           return card;

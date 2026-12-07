@@ -4,6 +4,7 @@ import {element,assetImage} from './m8_ui_helpers.js';
 import {M82MenuAnimations} from './m82_menu_animation.js';
 import {nativeTankHalo,nativePortraitViewport} from './m83_tank_presentation.js';
 import {prepareM83BattleHalo} from './m83_battle_halo.js';
+import {registerHaloPresentation} from './m83_halo_registry.js';
 import {fitSelectionPreview,selectionHeadIsSheet} from './m8132_selection_preview.js';
 import {loadPveCatalog} from './m81314_assets.js';
 import {hydrateM6Catalog} from './m6_assets.js';
@@ -41,6 +42,15 @@ export class M8BattleAssets extends M7Assets {
       if(this.outsideLoad===load)progress({stage:'interface',completed:load.done.size,total:load.seen.size});
       return result;
     } finally {if(this.outsideLoad===load)this.outsideLoad=null;}
+  }
+  /** Room / tank-selection idle warm-up: battle catalogs plus the likely
+   * map and roster bytes, so pressing start mostly decodes cached data. */
+  warmOutside(hint) {
+    if(this.sceneId!=null)return Promise.resolve(false);
+    const begun=performance.now();
+    return Promise.all([this.warmScene(hint),this.loadRoboCatalog(),this.loadRoboExtensions()])
+      .then(([assets])=>{this.lastWarm={assets,ms:Math.round(performance.now()-begun)};return true;},
+        error=>{this.lastWarm={error:String(error?.message||error)};return false;});
   }
   async binary(asset) {
     const load=this.outsideLoad,key=asset?.url+':'+asset?.sha256;
@@ -93,6 +103,7 @@ export class M8UIAssets {
       return response.json();
     }));
     [this.ui,this.garage,this.crystals,this.account,this.hud,this.m3,this.panels,this.shells,this.movies,this.presentation,this.chrome,this.crystalPresentation,this.accountPresentation,this.flowPresentation,this.tankPresentation,this.loadingPresentation,this.postmatchPresentation,this.pk]=data;
+    registerHaloPresentation(this.presentation);
     this.modes=data.at(-1);
     const crystalArt=hydrateM81318CrystalArt(this.crystals,this.garage);
     this.crystals=data[2]=crystalArt.crystals;this.garage=data[1]=crystalArt.garage;

@@ -1,11 +1,12 @@
 import {buildRankedPanel} from './m813_ranked.js';
-import {element,assetImage,textInput,setText,selectInput} from './m8_ui_helpers.js';
+import {element,assetImage,textInput,setText} from './m8_ui_helpers.js';
 import {createNativePanel} from './m81_native_panel.js';
 import {isBattleMap as isPKMap,isBattleMode as isPKMode,battleMapName as pkMapName,BATTLE_MAPS} from './m810_modes.js';
 // Maps the room owner may switch to; the tank-test room is creation-only.
 const ROOM_MAP_CHOICES=BATTLE_MAPS.filter(row=>row.mode!=='test_desert');
 import {ROOM_SIDEBAR_PLAYER_LAYOUT as SIDEBAR,roomOrnamentRect,roomNamePresentation,styleRoomPlayerName} from './m81330_room_layout.js';
 import {sharedWaitingRoom,roomPerson,roomCanStart,botAIName,roomAction,createRoomsOnlineList,createRoomPolicies} from './m81337_rooms_ui.js';
+import {createRoomMapCard} from './m81348_room_map_picker.js';
 
 // RoomFrame.FREE / FreePvePlayerFrame and SummerHallFrame. All mutations
 // continue through the existing native client actions and acknowledgements.
@@ -266,11 +267,9 @@ export function buildNativeRoom(ui){
   ui.roomPolicies=createRoomPolicies(ui);ui.roomCount=label('',650,55,141,22,'m81337-room-count');
   ui.content.append(ui.roomPolicies.root,ui.roomCount);
   ui.roomCards=at(element('section',null,'m84-room-roster'),0,0,808,399);ui.roomCards.setAttribute('aria-label','Đội hình hai phe');ui.content.append(ui.roomCards);
-  ui.roomMap=at(assetImage(ui.assets.m3.maps[String(ui.state?.flow?.mapId)]?.preview,mapName(ui.state?.flow?.mapId)),509,433,168,100);ui.content.append(ui.roomMap,art(ui,'startgame_background_t',498,424));
-  ui.roomMapSelect=at(selectInput(ROOM_MAP_CHOICES.map(row=>({value:row.mode,label:`${row.group} · ${row.name}`})),null,'Đổi bản đồ'),511,509,164,22);
-  ui.roomMapSelect.className='m84-room-map-select';ui.roomMapSelect.title='Đổi bản đồ (chủ phòng)';ui.roomMapSelect.dataset.testid='m84-room-map';
-  ui.roomMapSelect.addEventListener('change',()=>{const mode=ui.roomMapSelect.value;ui.run(()=>ui.client.setRoomMap(mode));});
-  ui.content.append(ui.roomMapSelect);
+  // Native start-game frame; its map window holds the map card (owner: opens the picker).
+  ui.roomMapPicker?.close(false);ui.roomMapCard=createRoomMapCard(ui,ROOM_MAP_CHOICES);
+  ui.content.append(art(ui,'startgame_background_t',498,424),ui.roomMapCard.root);
   ui.readyButton=button(ui,'ready_button_t','Sẵn sàng',()=>ui.run(()=>{const self=ui.state.flow.roster.find(c=>c.accountId===ui.state.accountId);return ui.client.setReady(!self?.ready);}),688,440,{testId:'m8-ready'});
   ui.startButton=button(ui,'startgame_button_t','Vào game',()=>ui.run(()=>ui.client.startMatch()),688,440,{testId:'m8-start'});
   ui.ownerCancel=button(ui,'button_2_s_blue','Hủy sẵn sàng',()=>ui.run(()=>ui.client.setReady(false)),687,528,{testId:'m81-owner-cancel-ready'});
@@ -285,12 +284,8 @@ export function updateNativeRoom(ui){
   setText(ui.roomTitle,mapName(s.flow.mapId));setText(ui.roomId,String(s.play.room?.roomId||s.flow.roomId||''));
   ui.roomPolicies?.update();setText(ui.roomCount,managed?`${managed.human_count} người · ${managed.bot_count} bot`:'');
   ui.roomSidebar?.update();ui.changeCamp.disabled=busy||!isPKMap(s.flow.mapId);
-  const preview=ui.assets.m3.maps[String(s.flow.mapId)]?.preview;
-  if(preview&&ui.roomMap.getAttribute('src')!==preview.url)ui.roomMap.src=preview.url;
-  ui.roomMap.alt=mapName(s.flow.mapId);
   const mapChoice=managed&&ROOM_MAP_CHOICES.find(row=>row.mapId===Number(managed.map_id));
-  ui.roomMapSelect.hidden=!(managed&&!managed.ranked&&owner&&mapChoice);ui.roomMapSelect.disabled=busy;
-  if(mapChoice&&document.activeElement!==ui.roomMapSelect&&ui.roomMapSelect.value!==mapChoice.mode)ui.roomMapSelect.value=mapChoice.mode;
+  ui.roomMapCard.update({mapId:s.flow.mapId,canChange:!!(managed&&!managed.ranked&&owner&&mapChoice),busy});
   for(const camp of [1,2])for(let slot=0;slot<5;slot++){
     const seat=managed?.seats.find(row=>row.slot===(camp-1)*5+slot);
     const person=managed?roomPerson(s,seat):roster.filter(c=>c.camp===camp)[slot],key=camp+':'+slot;

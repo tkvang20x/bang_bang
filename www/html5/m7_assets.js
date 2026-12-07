@@ -271,10 +271,14 @@ export class M7Assets extends M6Assets {
 
   async prepareScene(scene, accountId) {
     this.roboActive = false;
+    // The HUD catalogs (tens of MB, cached per page) do not depend on the
+    // scene's images: fetch/parse them while the map and roster load.
+    const roboCatalogs = isPKMap(scene.mapId) ? Promise.all([this.loadRoboCatalog(), this.loadRoboExtensions()]) : null;
+    roboCatalogs?.catch(() => {});
     const prepared = await super.prepareScene(scene, accountId);
     if (!prepared.supported || !isPKMap(scene.mapId)) return prepared;
     const generation = this.sceneGeneration;
-    const [catalog, extensions] = await Promise.all([this.loadRoboCatalog(), this.loadRoboExtensions()]);
+    const [catalog, extensions] = await roboCatalogs;
     const maps = {...catalog.maps,...prepared.catalog.pkPresentation?.maps,...prepared.catalog.modePresentation?.maps,
       ...prepared.catalog.pvePresentation?.maps,...prepared.catalog.worldBossPresentation?.maps};
     const map = maps[String(scene.mapId)];

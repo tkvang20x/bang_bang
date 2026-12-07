@@ -35,6 +35,7 @@ function normalizeCharacter(char) {
     tankLevel: char.tankLevel ?? char.other?.tankLevel ?? null,
     externalId: char.externalId ?? char.other?.externalId ?? null,
     skinFrameType: char.skinFrameType ?? char.other?.skinFrameType ?? null,
+    haloId: char.haloId ?? char.other?.haloId ?? 0,
     vipLevel: char.vipLevel ?? char.player?.vipLevel ?? 0,
     camp: char.camp};
 }
@@ -241,7 +242,7 @@ function objectSoundState(actor) {
   if (!actor) return null;
   return {objectId: actor.objectId, templateId: actor.templateId,
     ownerId: actor.ownerId, camp: actor.camp, hp: actor.hp, maxHp: actor.maxHp,
-    removed: actor.removed,
+    removed: actor.removed, lifeEpoch: actor.lifeEpoch ?? 0,
     externalId: actor.externalId, tankId: actor.tankId, tankLevel: actor.tankLevel,
     ownerExternalIdAtSnapshot: actor.ownerExternalIdAtSnapshot,
     ownerTankIdAtSnapshot: actor.ownerTankIdAtSnapshot, ownerTankLevelAtSnapshot: actor.ownerTankLevelAtSnapshot,
@@ -388,7 +389,9 @@ export function visualPosition(actor, now) {
   let moveType = null, moving = false, nativeMoveActive = false;
   const motions = actor.motion ? [actor.motion, ...(actor.moveQueue ?? [])] : [];
   for (const motion of motions) {
-    if (now < motion.startedAt) break;
+    // A frame stamped before the packet that started a correction glide must
+    // still draw the glide origin, not the (already authoritative) target.
+    if (now < motion.startedAt) { if (motion.correction) pos = point(motion.from.x, motion.from.y); break; }
     pos = interpolate(motion, now); direction = motion.direction;
     bodyDirection = motion.bodyDirection ?? direction;
     if (motion.turnsBody !== false) bodyFacingCommand = bodyCommand(motion);
@@ -770,6 +773,9 @@ export function applyCombatPacket(state, packet, now) {
       if (actor) { const before = visualPosition(actor, now);
         setVerifiedPosition(actor, packet.x, packet.y, now, 'server-stop');
         cancelMotion(actor, {...before, x: packet.x, y: packet.y});
+        // A stun/root/cast stop usually lands mid-step: glide the few pixels
+        // back to the server pose instead of snapping (visible jitter).
+        glideCorrection(actor, before, now);
         // stopMoveAt stops the body only when a native doMove is active.
         // Releasing a throw-only proxy leaves its inherited body state alone.
         if (before.nativeMoveActive) stopBodyAnimation(actor, now, 'server-stop', state.presentationOrder);
@@ -860,8 +866,11 @@ export function applyCombatPacket(state, packet, now) {
     case 'objectThrow': {
       const actor = knownEntity(state, packet.objectId);
       if (!actor || actor.dead) break;
-      const from = point(packet.startX, packet.startY), to = point(packet.destX, packet.destY);
-      const before = visualPosition(actor, now);
+      const to = point(packet.destX, packet.destY), before = visualPosition(actor, now);
+      // Start the throw arc from the drawn pose when it is within a step of the
+      // server origin (a knock-up mid-walk), so it does not pop back first.
+      const from = Math.hypot(before.x - packet.startX, before.y - packet.startY) <= CORRECTION_GLIDE_MAX_PX
+        ? point(before.x, before.y) : point(packet.startX, packet.startY);
       cancelMotion(actor, {...before, ...from});
       setVerifiedPosition(actor, packet.destX, packet.destY, now, 'throw-destination');
       const direction = directionForVector(to.x - from.x, to.y - from.y);

@@ -83,7 +83,8 @@
 .m7-roster-bg { position:absolute; left:0; top:0; }
 .m7-avatar { position:relative; width:calc(200px * var(--portrait-scale)); height:calc(200px * var(--portrait-scale)); }
 .m7-avatar-content { position:absolute; left:0; top:0; width:200px; height:200px; transform:scale(var(--portrait-scale)); transform-origin:0 0; }
-.m7-avatar-content > img { position:absolute; }
+.m7-avatar-content > img, .m7-avatar-body > img { position:absolute; }
+.m7-avatar-layer { position:absolute; left:0; top:0; width:200px; height:200px; pointer-events:none; }
 .m7-native-frame { position:absolute; display:block; background-repeat:no-repeat; pointer-events:none; }
 .m7-roster-avatar { position:absolute; left:3px; top:0; }
 .m7-roster-skin { position:absolute; left:1px; top:0; }

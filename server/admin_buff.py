@@ -402,6 +402,20 @@ def handle(handler):
             if set(body) != {'request_id'}:
                 raise AdminError(400, 'payload_invalid', 'Nội dung hủy thao tác tài khoản không hợp lệ.')
             return _send(handler, 200, dict(ok=True, **admin_accounts.cancel(body['request_id'])))
+        if path == PREFIX + 'tanks' and not mutation:
+            import tank_balance
+            if parsed.query:
+                raise AdminError(400, 'query_invalid', 'Danh sách tank không nhận tham số URL.')
+            with storage.connection() as db:
+                return _send(handler, 200, dict(ok=True, **tank_balance.listing(db)))
+        if path == PREFIX + 'tanks/save' and mutation:
+            import tank_balance
+            try:
+                with storage.connection() as db:
+                    row = tank_balance.save(db, body)
+            except tank_balance.BalanceError as exc:
+                raise AdminError(400, 'balance_invalid', str(exc)) from exc
+            return _send(handler, 200, dict(ok=True, row=row))
         if path == PREFIX + 'recipients' and not mutation:
             values = _query(parsed.query, {'q', 'offset', 'limit'})
             offset, limit = _page(values, maximum=100)

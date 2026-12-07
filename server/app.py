@@ -31,6 +31,8 @@ ROOT = Path(__file__).resolve().parents[1]
 WWW = ROOT / "www"
 # Content-addressed asset request: `?v=<sha256>` (www/html5/m6_assets.js binary()).
 HASHED_QUERY = re.compile(r"v=[0-9a-fA-F]{64}")
+# Release tag on modules/stylesheets (www/html5/index.html import map).
+VERSION_QUERY = re.compile(r"(?:^|&)v=[^&]+")
 # Text assets (catalog JSON is tens of MB) are sent gzip-compressed when the
 # browser allows it. Compressed bodies are cached per (path, mtime, size).
 GZIP_SUFFIXES = (".json", ".js", ".css", ".html", ".xml", ".svg", ".txt")
@@ -128,6 +130,8 @@ class Handler(SimpleHTTPRequestHandler):
         if "gzip" not in (self.headers.get("Accept-Encoding") or "").lower():
             return None
         path = self.translate_path(self.path)
+        if os.path.isdir(path) and urlparse(self.path).path.endswith('/'):
+            path = os.path.join(path, 'index.html')  # e.g. /html5/ (the game page)
         if not path.lower().endswith(GZIP_SUFFIXES) or not os.path.isfile(path):
             return None
         stat = os.stat(path)
@@ -155,6 +159,16 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         return io.BytesIO(body)
 
+    def copyfile(self, source, outputfile) -> None:
+        # Static files (tens of MB of atlases/catalogs): let the kernel copy
+        # file -> socket (os.sendfile on Linux; a send loop elsewhere/TLS)
+        # instead of 64 KiB Python reads/writes. gzip bodies are in memory.
+        if isinstance(source, io.BufferedReader) and outputfile is self.wfile:
+            outputfile.flush()
+            self.connection.sendfile(source)
+            return
+        super().copyfile(source, outputfile)
+
     def send_response(self, code, message=None) -> None:
         self._status = code
         super().send_response(code, message)
@@ -172,6 +186,17 @@ class Handler(SimpleHTTPRequestHandler):
             # The client fetches verified assets as `url?v=<sha256>`; that URL
             # never changes content, so the browser may keep it for good.
             self.send_header('Cache-Control', 'public, max-age=31536000, immutable')
+        elif (getattr(self, 'command', None) in ('GET', 'HEAD') and getattr(self, '_status', 200) in (200, 304)
+                and not admin_buff.page_path(path)):
+            lower = path.lower()
+            if lower.endswith(('.html', '/')):
+                # The page carries the import map (module ?v= tags): always
+                # revalidate it so a deploy is picked up on the next load.
+                self.send_header('Cache-Control', 'no-cache')
+            elif lower.endswith(('.js', '.css')) and VERSION_QUERY.search(parsed.query or ''):
+                # Modules/stylesheets requested through a bumped `?v=` tag:
+                # skip ~300 revalidation round trips per page load for a day.
+                self.send_header('Cache-Control', 'public, max-age=86400')
         if admin_buff.page_path(path):
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
@@ -425,6 +450,8 @@ def main() -> None:
     offline_mail.initialize()
     import world_boss_store
     world_boss_store.initialize()
+    import tank_balance
+    tank_balance.initialize()
     if args.enable_admin_buff:
         import admin_buff
         key_path = admin_buff.enable(args.admin_key_file)

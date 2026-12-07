@@ -6,6 +6,7 @@ import {bindNativeSkillTooltip} from './m85_tank_ui.js';
 import {modeScoreView} from './m810_objectives.js';
 import {isDeathMap,deathBannerView} from './m811_death.js';
 import {m81338VisualExternal} from './m81338_level_looks.js';
+import {rosterHalo} from './m83_halo_registry.js';
 
 // Layout and resource joins: evidence/hud_audit/hud_layout_contract.json.
 // This module only presents accepted native state. It has no network handle.
@@ -79,6 +80,9 @@ export function roboHudRows(state, catalog, hudCatalog, now) {
       name: nativeName(actor, character), self: actor.objectId === self.objectId, ally,
       hp: actor.hp, maxHp: actor.maxHp, dead: !!actor.dead || actor.hp <= 0,
       portrait: roboPortrait(catalog, hudCatalog, actor, character),
+      // Same AvatarView halo as the room / selection cards (custom or master).
+      halo: rosterHalo({tankLevel: actor.tankLevel ?? character?.tankLevel ?? character?.other?.tankLevel,
+        haloId: character?.haloId ?? character?.other?.haloId ?? actor.haloId}),
       skinFrameType: actor.skinFrameType ?? character?.skinFrameType ?? 0,
       vipLevel: character?.vipLevel ?? character?.player?.vipLevel ?? 0,
       space: ally ? cooldownView(state, actor.objectId, SLOT.Space, now) : null};
@@ -448,9 +452,21 @@ export class RoboHud {
   }
   portraitNode(className, parent, scale) {
     const node = this.make('div', `m7-avatar ${className}`, parent);
-    const view = this.make('div', 'm7-avatar-content', node);
+    const content = this.make('div', 'm7-avatar-content', node);
+    // Halo bottom -> body -> halo surface, as AvatarView stacks them.
+    const bottom = this.make('div', 'm7-avatar-layer m7-avatar-halo-bottom', content);
+    const view = this.make('div', 'm7-avatar-layer m7-avatar-body', content);
+    const surface = this.make('div', 'm7-avatar-layer m7-avatar-halo-surface', content);
     const image = this.image('', view); node.style.setProperty('--portrait-scale', scale);
-    return {node, view, image, layers: []};
+    const haloTarget = layer => ({node: layer, view: layer, layers: [], direct: true});
+    return {node, view, image, layers: [], halo: {bottom: haloTarget(bottom), surface: haloTarget(surface)}};
+  }
+  paintHalo(node, halo) {
+    if (!node?.halo) return;
+    if (node.haloRow === halo) return;
+    node.haloRow = halo;
+    this.setAnimation(node.halo.bottom, halo?.bottom || null, halo?.bottomAnchor || [0, 0], true);
+    this.setAnimation(node.halo.surface, halo?.surface || null, halo?.surfaceAnchor || [0, 0], true);
   }
   paintPortrait(node, portrait) {
     const animation = portrait?.animation || this.catalog?.effects?.[portrait?.effect];
@@ -485,6 +501,15 @@ export class RoboHud {
     this.animationTargets.add(target);
     this.animateTarget(target, this.last?.now ?? target.startedAt);
   }
+  paintFrame(node, geometry, url) {
+    node.hidden = false;
+    node.style.width = `${geometry.width}px`; node.style.height = `${geometry.height}px`;
+    node.style.left = `${geometry.left}px`; node.style.top = `${geometry.top}px`;
+    node.style.backgroundImage = `url("${url}")`;
+    node.style.backgroundPosition = `${geometry.backgroundX}px ${geometry.backgroundY}px`;
+    node.style.backgroundSize = geometry.backgroundWidth && geometry.backgroundHeight
+      ? `${geometry.backgroundWidth}px ${geometry.backgroundHeight}px` : 'auto';
+  }
   animateTarget(target, now) {
     const elapsed = now - target.startedAt;
     const samples = nativeHudFrames(target.sequence, elapsed, target.loop);
@@ -494,6 +519,8 @@ export class RoboHud {
       if (!geometry) { node.style.backgroundImage = 'none'; return; }
       // The scene store requests an absent page and only returns true after its
       // declared hash and image decode pass. Never let CSS fetch an unready page.
+      // Menu halo art (direct) is already served to the outside UI by URL.
+      if (target.direct) { this.paintFrame(node, geometry, geometry.url); return; }
       const resolved = this.resolveFrameAsset(sample.asset);
       const sequence = target.sequence.layers?.[index] || target.sequence;
       const pages = sequence.pages || target.sequence.pages || [];
@@ -508,14 +535,9 @@ export class RoboHud {
       }
       node.hidden = !resolved;
       if (!resolved) { node.style.backgroundImage = 'none'; return; }
-      node.style.width = `${geometry.width}px`; node.style.height = `${geometry.height}px`;
-      node.style.left = `${geometry.left}px`; node.style.top = `${geometry.top}px`;
       // Lazy pages may return the store's live, verified Blob URL so CSS shares
       // the already decoded source rather than fetching a second image URL.
-      node.style.backgroundImage = `url("${typeof resolved === 'string' ? resolved : geometry.url}")`;
-      node.style.backgroundPosition = `${geometry.backgroundX}px ${geometry.backgroundY}px`;
-      node.style.backgroundSize = geometry.backgroundWidth && geometry.backgroundHeight
-        ? `${geometry.backgroundWidth}px ${geometry.backgroundHeight}px` : 'auto';
+      this.paintFrame(node, geometry, typeof resolved === 'string' ? resolved : geometry.url);
     });
     if (!target.loop && samples.every(sample => !sample)) this.animationTargets.delete(target);
   }
@@ -659,7 +681,7 @@ export class RoboHud {
       node.button.dataset.copyReady = String(!!copy?.ready);
       node.button.title = copy?.copy && !row.self
         ? `${row.name} · ${copy.ready ? 'Sao chép E: dùng phím E khi trỏ avatar; nếu tắt dùng nhanh, chọn E rồi bấm avatar.' : copy.message || 'Chưa thể sao chép.'}` : row.name;
-      this.bindImage(node.bg, 'tankStateBg'); this.paintPortrait(node.avatar, row.portrait);
+      this.bindImage(node.bg, 'tankStateBg'); this.paintPortrait(node.avatar, row.portrait); this.paintHalo(node.avatar, row.halo);
       const frame = hudCatalog.skinFrames?.[String(row.skinFrameType)];
       this.bindImage(node.skin, row.skinFrameType ? frame?.logical || frame?.url && frame : null);
       text(node.name, row.name); node.name.classList.toggle('m7-vip-name', row.vipLevel > 0);

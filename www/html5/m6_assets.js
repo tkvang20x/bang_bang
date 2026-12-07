@@ -114,6 +114,15 @@ async function loadLocalPveSupport(catalog, sourceHashes) {
   return mergeLocalPveSupport(catalog,await response.json(),sourceHashes);
 }
 
+/** Runs async thunks with at most `limit` in flight (browser keeps ~6 per host). */
+async function runPool(tasks, limit) {
+  const queue = tasks.slice();
+  await Promise.all(Array.from({length: Math.min(limit, queue.length)}, async () => {
+    while (queue.length) await queue.shift()();
+  }));
+}
+const SCENE_FETCH_CONCURRENCY = 6;
+
 function imageAssets(source, descriptor) {
   if (!source) return [];
   if (/\.(png|jpe?g|webp)$/i.test(source.url || '')) return [source];
@@ -365,7 +374,7 @@ export class M6Assets extends BattleAssets {
   }
 
   pumpPrefetch() {
-    while (this.prefetchActive < 2 && this.prefetchQueue.length) {
+    while (this.prefetchActive < 3 && this.prefetchQueue.length) {
       const asset = this.prefetchQueue.shift(); this.prefetchActive += 1;
       this.binary(asset).catch(() => this.prefetched.delete(`${asset.url}:${asset.sha256}`))
         .finally(() => { this.prefetchActive -= 1; this.pumpPrefetch(); });
@@ -444,15 +453,12 @@ export class M6Assets extends BattleAssets {
 
   async loadLogicalResources(logicals, {strict = true} = {}) {
     const resources = [...new Set(logicals)].map(name => this.catalog.assets[name]).filter(Boolean);
-    const queue = resources.slice();
-    await Promise.all(Array.from({length: Math.min(4, queue.length)}, async () => {
-      while (queue.length) {
-        const resource = queue.shift(); this.activeLogical.add(resource.logical);
-        // The four resources absent from the original source stay classified
-        // and visible in diagnostics. They are never silently substituted.
-        await this.loadResource(resource, strict && resource.exists);
-      }
-    }));
+    // The four resources absent from the original source stay classified
+    // and visible in diagnostics. They are never silently substituted.
+    await runPool(resources.map(resource => () => {
+      this.activeLogical.add(resource.logical);
+      return this.loadResource(resource, strict && resource.exists);
+    }), SCENE_FETCH_CONCURRENCY);
   }
 
   async prepareScene(scene, accountId) {
@@ -463,16 +469,18 @@ export class M6Assets extends BattleAssets {
     const catalog = await this.loadCatalog();
     const selected = sceneDependencies(catalog, scene, accountId);
     if (!selected.supported) return {...selected, catalog};
-    this.pinnedUrls.add(selected.map.background.url);
-    await this.loadResource(selected.map.background, true);
-    if (selected.map.sky) {
-      this.pinnedUrls.add(selected.map.sky.url);
-      await this.loadResource(selected.map.sky, true);
+    // Map art and every roster tank part are pinned and independent: fetch,
+    // verify and decode them concurrently instead of one part at a time.
+    const required = [];
+    for (const resource of [selected.map.background, selected.map.sky].filter(Boolean)) {
+      this.pinnedUrls.add(resource.url);
+      required.push(() => this.loadResource(resource, true));
     }
     for (const character of scene.characters) {
       const appearance = catalog.appearances[String(m81338VisualExternal(character,character.externalId))];
-      for (const part of [appearance?.body, appearance?.engine, appearance?.cannon]) await this.loadPart(part);
+      for (const part of [appearance?.body, appearance?.engine, appearance?.cannon]) if (part) required.push(() => this.loadPart(part));
     }
+    await runPool(required, SCENE_FETCH_CONCURRENCY);
     for (const manifest of selected.manifests) {
       for (const missing of manifest.missing || []) {
         if (missing.logical) this.recordMissing(missing.logical, missing.reason);
@@ -485,6 +493,41 @@ export class M6Assets extends BattleAssets {
     return {supported: true, map: selected.map, catalog, sceneId: scene.sceneId,
       graphicsWarmUrls:[...this.images.keys()],
       message: 'Đã tải tài nguyên của bản đồ và đội hình; đang nhận snapshot trận.'};
+  }
+
+  /** Waiting-room / tank-selection hint. Fetches and hash-checks the bytes a
+   * likely scene needs (map art, roster tank parts) into the HTTP cache, two
+   * at a time, without decoding or touching scene state. prepareScene still
+   * loads and verifies everything itself; a stale guess only costs bandwidth.
+   */
+  async warmScene({mapId, characters = [], accountId = null} = {}) {
+    const catalog = await this.loadCatalog();
+    if (this.sceneId != null) return 0; // A scene is loading or running.
+    const map = catalog.maps?.[String(mapId)], assets = [];
+    for (const resource of [map?.background, map?.sky].filter(Boolean)) {
+      const source = this.source(resource);
+      if (source?.exists) assets.push(...imageAssets(source, this.derived(resource)));
+    }
+    for (const character of characters) {
+      const appearance = catalog.appearances?.[String(m81338VisualExternal(character, character.externalId))];
+      for (const part of [appearance?.body, appearance?.engine, appearance?.cannon].filter(Boolean))
+        assets.push(...imageAssets(this.source(part.source), part.derived || this.derived(part.source)));
+    }
+    // Then the first page of every map/roster effect, as loadResource warms.
+    let selected = null;
+    try { if (accountId != null) selected = sceneDependencies(catalog, {mapId, characters}, accountId); }
+    catch { selected = null; } // A hint only; prepareScene reports real problems.
+    for (const name of new Set((selected?.supported ? selected.manifests : []).flatMap(item => item.logicalResources || []))) {
+      const resource = catalog.assets?.[name], source = this.source(resource);
+      if (!source?.exists) continue;
+      if (/.(png|jpe?g|webp|mp3|ogg|wav)$/i.test(source.url || '')) { assets.push(source); continue; }
+      const descriptor = this.derived(resource);
+      assets.push(...(descriptor?.layers?.length
+        ? descriptor.layers.map(layer => layer.frames?.[0]?.asset || layer.asset)
+        : [descriptor?.frames?.[0]?.asset || descriptor?.asset || descriptor?.assets?.[0]]).filter(Boolean));
+    }
+    this.prefetchPages(assets);
+    return assets.length;
   }
 
   ensureRuntime(kind, id) {
@@ -534,6 +577,7 @@ export class M6Assets extends BattleAssets {
     return {...super.stats(), decodedImageBytes: this.decodedBytes, decodedAudioBytes: this.audioBytes,
       maxDecodedImageBytes: this.maxDecodedBytes, peakDecodedImageBytes: this.peakDecodedBytes,
       integrityChecks: this.integrityChecks, integrityFailures: this.integrityFailures,
+      lastWarm: this.lastWarm || null,
       catalogSha256: this.catalogSha256, catalogBytes: this.catalogBytes,
       guildCatalogSha256: this.guildCatalogSha256, guildCatalogBytes: this.guildCatalogBytes,
       pkCatalogSha256: this.pkCatalogSha256,
