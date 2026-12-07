@@ -32,6 +32,7 @@ SESSION_SECONDS = 1800
 PREVIEW_SECONDS = 300
 _TOKEN = re.compile(r'^[0-9a-f]{64}$')
 _REQUEST_ID = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
+_LOOPBACK_HOST = re.compile(r'(?:127\.0\.0\.1|localhost|\[::1\]):[1-9][0-9]{0,4}')
 _access = None
 
 
@@ -208,7 +209,9 @@ def guard(handler, *, mutation=False):
     secure = isinstance(handler.connection, ssl.SSLSocket)
     if port == (443 if secure else 80):
         allowed.update(('127.0.0.1', 'localhost', '[::1]'))
-    if host not in allowed:
+    # Any port on a loopback name: an SSH tunnel (ssh -L 29083:127.0.0.1:19083)
+    # keeps DNS-rebinding protection because the name itself is loopback.
+    if host not in allowed and not _LOOPBACK_HOST.fullmatch(host):
         raise AdminError(403, 'host_invalid', 'Dùng đúng địa chỉ localhost hoặc 127.0.0.1 và cổng server.')
     origin = _single(handler, 'Origin', mutation)
     expected = ('https://' if secure else 'http://') + host
