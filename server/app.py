@@ -109,6 +109,10 @@ def warm_gzip_cache() -> None:
         log.exception("[http] gzip warm-up failed")
 
 
+SEND_STALL_TIMEOUT = 60  # seconds without any progress while sending a body
+SEND_CHUNK = 16 * 1024
+
+
 class Handler(SimpleHTTPRequestHandler):
     # Keep-alive: the client loads ~300 modules/stylesheets/catalogs; one TCP
     # connection per file (HTTP/1.0) cost a round trip each. Every response
@@ -160,14 +164,30 @@ class Handler(SimpleHTTPRequestHandler):
         return io.BytesIO(body)
 
     def copyfile(self, source, outputfile) -> None:
-        # Static files (tens of MB of atlases/catalogs): let the kernel copy
-        # file -> socket (os.sendfile on Linux; a send loop elsewhere/TLS)
-        # instead of 64 KiB Python reads/writes. gzip bodies are in memory.
-        if isinstance(source, io.BufferedReader) and outputfile is self.wfile:
-            outputfile.flush()
-            self.connection.sendfile(source)
-            return
-        super().copyfile(source, outputfile)
+        # `timeout` (20 s) is for idle keep-alive reads. While a body is being
+        # sent it must mean "no progress", not "whole chunk in 20 s": sendall()
+        # applies the timeout to the entire call, so a 64 KiB chunk on a slow,
+        # lossy link (a few KB/s) timed out and the browser saw
+        # ERR_CONTENT_LENGTH_MISMATCH. Small chunks + a stall timeout fix it.
+        previous = self.connection.gettimeout()
+        self.connection.settimeout(SEND_STALL_TIMEOUT)
+        try:
+            # Static files: kernel copy (os.sendfile on Linux). socket.sendfile
+            # waits up to the timeout for writability per step = stall timeout.
+            if isinstance(source, io.BufferedReader) and outputfile is self.wfile:
+                outputfile.flush()
+                self.connection.sendfile(source)
+                return
+            if outputfile is not self.wfile:
+                return super().copyfile(source, outputfile)
+            # gzip bodies are in memory. send() returns as soon as the kernel
+            # accepts some bytes, so the timeout bounds a stall, not a chunk.
+            while chunk := source.read(SEND_CHUNK):
+                view = memoryview(chunk)
+                while view:
+                    view = view[self.connection.send(view):]
+        finally:
+            self.connection.settimeout(previous)
 
     def send_response(self, code, message=None) -> None:
         self._status = code
