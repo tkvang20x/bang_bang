@@ -181,6 +181,11 @@ class ZhaoYunActions(TankActions):
                     if target.buff_versions.get(342304,0)!=version:
                         cast['targets'].append((target.id,target.generation))
             self._queue(now+1000,'zhao_pull',cast)
+            # User: Space also teleports Zhao Yun to the end of its strip.
+            # Same landing rules as other blinks: stop at walls, never in water.
+            land=self.blink_destination(self.position_at(now),cast['dest'])
+            self.position,self.motion=land,None
+            packets.append(scene(moves=(self._move_event(land,0,5),)))
             return packets+self.sync_speed(now)
         if kind=='zhao_pull':
             cast,=data

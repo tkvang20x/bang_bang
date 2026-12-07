@@ -6,7 +6,9 @@ from battle_runtime import TankActions
 from combat_data import table_row
 from combat_geometry import point_at
 from combat_math import D
-from combat_protocol import props,scene,move_event
+from combat_protocol import props,scene,move_event,stop_move
+
+LEAP_SPEED=1400  # px/s for the second-E flight to the dog.
 from melee_common import enemies,in_cone,piercing_step
 
 SLOTS={0:361100,1:361201,2:361301,10:361401}
@@ -15,7 +17,7 @@ SLOTS={0:361100,1:361201,2:361301,10:361401}
 class ErlangActions(TankActions):
     def __init__(self,*args):
         super().__init__(*args)
-        self.dog=self.ready=None
+        self.dog=self.ready=self.leap=None
         self.phase=1;self.phase_end=0;self.phase_gap=0
 
     def _cooldown(self,slot,changed=False):
@@ -26,10 +28,19 @@ class ErlangActions(TankActions):
         return (1579,body) if changed and self.id==1 else (1572,body+struct.pack('<I',self.id))
 
     def on_spawn(self,now):
-        self.dog=self.ready=None;self.phase=1;self.phase_end=self.phase_gap=0
+        self.dog=self.ready=self.leap=None;self.phase=1;self.phase_end=self.phase_gap=0
         return self._buff(361101,now)+self._buff(361102,now)+[self._cooldown(1,True),self._cooldown(2,True)]
 
+    def blocked(self,action,now):
+        return bool(self.leap) or super().blocked(action,now)
+
     def interrupt(self,now):
+        if self.leap:
+            # CC during the flight ends it where the body is; no landing hit.
+            self.leap=None
+            pos=self.stop_position(now)
+            self.position,self.motion,self.forced_until=pos,None,now
+            return [stop_move(self.scene_id,self.id,pos)]
         cast=self.ready;self.ready=None
         if cast and cast['slot']==2:
             self.phase=1;self.phase_end=0;self.cooldowns[2]=now+500
@@ -96,6 +107,15 @@ class ErlangActions(TankActions):
             if target.has_buff(361402,now):
                 self._queue(now+20,kind,*data);return []
             return self._buff(361406,now,target.id) if target.buff_versions.get(361402)==version else []
+        if kind=='erlang_leap_land':
+            leap,=data
+            if self.leap is not leap or not self.alive:return []
+            self.leap=None;start=self.position_at(now)
+            self.position,self.motion,self.forced_until=start,None,now
+            packets=[stop_move(self.scene_id,self.id,start),scene(skills=(self._skill_event(361801,start,start),))]
+            for target in enemies(self,area=True):
+                if math.dist(start,target.position_at(now))<=192:packets.extend(self._hit(target,leap['power']*D('2.29'),leap['power'],leap['generation'],now))
+            return packets+self._buff(361803,now)
         if kind=='erlang_ready':
             cast,=data
             if self.ready is not cast or not self.alive:return []
@@ -104,11 +124,16 @@ class ErlangActions(TankActions):
                 dog=cast['dog']
                 if self.dog is not dog or now>=dog['finish']:return []
                 pos=point_at(dog['start'],dog['end'],(now-dog['begin'])/(dog['finish']-dog['begin']))
-                self.position=self.blink_destination(start,pos);self.motion=None;start=self.position
-                packets=[scene(moves=(move_event(start,0,5,self.id),),skills=(self._skill_event(361801,start,start),))]
-                for target in enemies(self,area=True):
-                    if math.dist(start,target.position_at(now))<=192:packets.extend(self._hit(target,power*D('2.29'),power,cast['generation'],now))
-                return packets+self._buff(361803,now)
+                # User: the second E flies after the dog instead of blinking.
+                # Landing keeps the old blink rules (walls/water); the slam
+                # happens on arrival.
+                land=self.blink_destination(start,pos)
+                duration=max(1,round(math.dist(start,land)*1000/LEAP_SPEED))
+                self.position,self.motion=land,(start,land,now,now+duration);self.motion_kind=3
+                self.forced_until=now+duration
+                self.leap=dict(power=power,generation=cast['generation'])
+                self._queue(now+duration,'erlang_leap_land',self.leap)
+                return [scene(moves=(self._move_event(land,LEAP_SPEED,3),))]
             packets=[scene(skills=(self._skill_event(cast['skill'],start,dest),))]
             for target in enemies(self,area=True):
                 if in_cone(target.position_at(now),start,dest,192,180):

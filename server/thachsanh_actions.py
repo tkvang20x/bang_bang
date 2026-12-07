@@ -98,7 +98,8 @@ class ThachSanhActions(TankActions):
                 hit = actor_contact(start,end,target,previous,now)
                 if hit is not None:
                     contacts.append((hit,target.id))
-        wall = self.arena.geometry.wall_contact(start,end)  # User: even Space arrows stop at inner walls.
+        # User (2026-12-07): Space-form arrows (338311) now pass through walls.
+        wall = None if flight['template']==338311 else self.arena.geometry.wall_contact(start,end)
         packets = []
         for hit,ident in sorted(contacts):
             if wall is not None and hit>=wall:
@@ -140,7 +141,7 @@ class ThachSanhActions(TankActions):
             ratio = max(D(1),D(2)+self.attr_bonus((31,),now)) if critical else D(1)
             template = 338311 if self.has_buff(338302,now) else 338100
             return packets+self.shoot(template,start,dest,now,power*D('1.5')*ratio,
-                school='physical',basic=True,power=power,speed_multiplier=1.5,
+                school='physical',basic=True,power=power,speed_multiplier=1.5,through_walls=template==338311,
                 lifesteal=self.attr_bonus((28,),now),critical_display=critical)
         if slot==1:
             # Client draws a total 30-degree sector. Five evenly spaced arrows
