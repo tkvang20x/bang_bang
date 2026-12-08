@@ -1,7 +1,7 @@
 /* Explicit shop-v1 transport. Legacy C250 cosmetic/Guild purchases stay intact. */
 import {Reader,Writer} from './protocol.js';
 import {encodeFrame} from './sixcube.js';
-export const SHOP_REQUEST=60008,SHOP_REPLY=60009;
+export const SHOP_REQUEST=60008,SHOP_REPLY=60009,SHOP_MAX_QUANTITY=10000;
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const integer=(value,max=0x7fffffff)=>Number.isSafeInteger(value)&&value>=0&&value<=max;
 const positive=(value,max=0x7fffffff)=>integer(value,max)&&value>0;
@@ -21,7 +21,7 @@ export function canonicalShopIntent(value){
   assert(object(value));
   if(value.kind==='buy'){
     assert(exact(value,['kind','goods_id','payment','quantity'])&&positive(value.goods_id,0xffffffff)
-      &&typeof value.payment==='string'&&['primary','alternate'].includes(value.payment)&&positive(value.quantity,99));
+      &&typeof value.payment==='string'&&['primary','alternate'].includes(value.payment)&&positive(value.quantity,SHOP_MAX_QUANTITY));
     return {kind:'buy',goods_id:value.goods_id,payment:value.payment,quantity:value.quantity};
   }
   assert(value.kind==='open_box'&&exact(value,['kind','item'])&&exact(value.item,['container','uuid','template_id','count','slot_no']));
@@ -47,7 +47,7 @@ function validReward(row){
 const rewards=value=>Array.isArray(value)&&value.length<=256&&value.every(validReward);
 export function validShopQuote(value){
   if(!object(value)||!['buy','open_box'].includes(value.kind)||value.policy!=='all_or_nothing'
-    ||!positive(value.profile_id,0xffffffff)||!positive(value.item_id,0xffffffff)||!text(value.name,500)||!positive(value.quantity,99))return false;
+    ||!positive(value.profile_id,0xffffffff)||!positive(value.item_id,0xffffffff)||!text(value.name,500)||!positive(value.quantity,SHOP_MAX_QUANTITY))return false;
   if(value.kind==='buy')return positive(value.goods_id,0xffffffff)&&['primary','alternate'].includes(value.payment)
     &&[1,2,3].includes(value.coin_type)&&integer(value.unit_price)&&integer(value.total_price)
     &&value.total_price===value.unit_price*value.quantity&&rewards(value.rewards)&&value.rewards.length>0;

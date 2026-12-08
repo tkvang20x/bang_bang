@@ -12,7 +12,7 @@
 .m81345-shop-hero{display:flex;gap:12px;align-items:center;min-height:65px;max-height:94px;flex-shrink:0;overflow:hidden}
 .m81345-shop-hero>div{min-width:0;max-height:90px;overflow:auto}
 .m81345-shop-choices{display:flex;gap:12px;align-items:center;flex-shrink:0}
-.m81345-shop-choices label{white-space:nowrap}.m81345-shop-choices input{width:75px;height:31px;margin-left:5px}
+.m81345-shop-choices label{white-space:nowrap}.m81345-shop-choices input{width:95px;height:31px;margin-left:5px}
 .m81345-shop-choices select{height:31px;flex:1;min-width:0}
 .m81345-shop-dialog-details{overflow:auto;min-height:36px;flex:1;padding:9px 12px;background:#d8f5ff;border:1px solid #71bfdf;border-radius:5px;scrollbar-color:#54b7df #d6f4ff}
 .m81345-shop-rewards strong{display:block;margin:4px 0;color:#075b88}.m81345-shop-rewards ul{margin:4px 0 7px;padding-left:20px;line-height:1.5}

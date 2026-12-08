@@ -30,7 +30,8 @@ from storage_import import garage_payload
 
 REQUEST, REPLY, VERSION = 60008, 60009, 1
 MAX_INT = 0x7fffffff
-MAX_QUANTITY, MAX_REQUEST_BYTES, MAX_REPLY_BYTES, PREVIEW_SECONDS = 99, 32768, 60000, 120
+MAX_QUANTITY, MAX_REQUEST_BYTES, MAX_REPLY_BYTES, PREVIEW_SECONDS = 10000, 32768, 60000, 120
+NATIVE_MAX_COUNT = 99  # Catalog maxCount for stackable goods; raised to MAX_QUANTITY per purchase.
 CATALOG_PATH = Path(__file__).with_name('normal_shop_catalog.json')
 COINS = {1: ('cash', 0), 2: ('golden', 1), 3: ('gift', 2)}
 _ID = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
@@ -130,7 +131,7 @@ def catalog():
         descriptor = rewards.get(kind + ':' + str(offer['itemId']))
         if (not _integer(ident, 1, 0xffffffff) or ident in seen or offer['tab'] not in (1, 2, 4, 5, 6, 7)
                 or not descriptor or offer.get('available') is not True
-                or not _integer(offer.get('maxCount'), 1, MAX_QUANTITY)):
+                or not _integer(offer.get('maxCount'), 1, NATIVE_MAX_COUNT)):
             raise RewardError('catalog_invalid', 'Mặt hàng chưa có quyền cấp hoặc giới hạn đã kiểm tra.')
         seen.add(ident)
         payments = offer['payments']
@@ -157,6 +158,11 @@ def catalog():
                 raise RewardError('catalog_invalid', 'Phần thưởng hộp cùng ngăn chưa được hỗ trợ.')
         if box['mode'] == 'random' and box.get('duplicate_policy') != 'reject_owned_unique_main':
             raise RewardError('catalog_invalid', 'Hộp chưa có chính sách phần thưởng trùng đã duyệt.')
+    # The hash-locked catalog keeps the native 99 cap; stackable goods (not unique tanks/skins, maxCount 1)
+    # may be bought up to MAX_QUANTITY at once. Bag slots, stack limits and price caps are still checked per plan.
+    for offer in offers:
+        if offer['maxCount'] > 1:
+            offer['maxCount'] = MAX_QUANTITY
     return value
 
 

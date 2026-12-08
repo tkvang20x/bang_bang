@@ -1,7 +1,7 @@
 import {element,assetImage,nativeText,numberText,selectInput,note} from './m8_ui_helpers.js';
 import {at,panelArt,nativeButton,nativeLabel} from './m84_character.js';
 import {createNativePanel} from './m81_native_panel.js';
-import {canonicalShopIntent,shopItemReference} from './m81345_shop_protocol.js';
+import {canonicalShopIntent,shopItemReference,SHOP_MAX_QUANTITY} from './m81345_shop_protocol.js';
 
 const P='zh_CN/gui_summer/controls/';
 export const NORMAL_SHOP_TABS=Object.freeze([1,2,4,5,6,7]);
@@ -71,7 +71,7 @@ export function shopReceiptText(receipt){
   return `${prefix}: ${(receipt.rewards||[]).map(rewardText).join(', ')}.`;
 }
 function rulesText(box){return box?.mode==='random'?'Mỗi lần mở: 10% phần thưởng chính · 90% nguyên liệu.':box?.mode==='fixed'?'Gói quà cố định.':'';}
-function maxQuantity(offer){return whole(offer?.maxCount,1,99)?offer.maxCount:1;}
+function maxQuantity(offer){return whole(offer?.maxCount,1,SHOP_MAX_QUANTITY)?offer.maxCount:1;}
 function openDialog(ui,values){
   if(ui.disposed)return;
   ui.confirmation={kind:'normal-shop',epoch:ui.epoch,generation:ui.client.generation,identity:ui.identity,
