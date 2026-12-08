@@ -76,6 +76,8 @@ def install(arena, now):
                     intro_buffs=[(1, arena.new_id(6), arena.new_id(6), arena.new_id(6))],
                     finished=False, winner=0, scores={1: 0, 2: 0}, stats={1: [0]*21},
                     pve=dict(stage='ambush', triggered=False, lives=3, spawns=[]))
+    import boss_difficulty
+    arena.pk['boss_difficulty'] = boss_difficulty.current(boss_difficulty.PVE)
     objects(arena)
     if arena.geometry.id!=201:
         chapter(arena).initialize(arena)

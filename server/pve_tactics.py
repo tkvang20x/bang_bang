@@ -237,12 +237,13 @@ def choose_air_goal(actor, target_pos, now, *, preferred_range=None,
 
 def _target(actor, state, now):
     from bot_ai import observable
+    from boss_difficulty import pve_sight
 
     arena = actor.arena
     pos = actor.position_at(now)
     choices = [target for target in arena.actors.values()
                if not target.info.get('map_object') and not target.info.get('pve_hostage')
-               and observable(arena, actor, target, now, NOTICE_RANGE)]
+               and observable(arena, actor, target, now, pve_sight(actor, NOTICE_RANGE))]
     if not choices:
         return None
     modern = upgraded(arena)
@@ -291,8 +292,9 @@ def tick(actor, brain, now):
         if modern:
             state['version'] = 2
     packets = []
+    from boss_difficulty import pve_scale
     if now >= state['notice_at']:
-        state['notice_at'] = now + PERCEPTION_MS
+        state['notice_at'] = now + pve_scale(actor, 'notice', PERCEPTION_MS)
         brain['notice_at'] = state['notice_at']
         target = _target(actor, state, now)
         if target is not None:
@@ -311,7 +313,7 @@ def tick(actor, brain, now):
                         choose_air_goal(actor, point, now, strafe=strafe) if actor.info.get('pve_flying') else
                         choose_goal(actor, point, now, strafe=strafe))
                 _set_goal(brain, goal)
-                state['next_tick_at'] = now + PLAN_MS
+                state['next_tick_at'] = now + pve_scale(actor, 'notice', PLAN_MS)
             pos = actor.position_at(now)
             if math.dist(pos, point) <= actor.pve_fire_range and _line(actor, pos, point, now):
                 # Cast respects all native attack/slot locks and its own cooldown;
@@ -327,7 +329,7 @@ def tick(actor, brain, now):
                     # Crucially this uses only the saved observation, never the
                     # hidden actor's current position. No attack without new LOS.
                     _set_goal(brain, actor.position_at(now) if actor.info.get('pve_stationary') else state['position'])
-                    state['next_tick_at'] = now + PLAN_MS
+                    state['next_tick_at'] = now + pve_scale(actor, 'notice', PLAN_MS)
             else:
                 state['target'] = None
                 state['end'] = 0

@@ -124,6 +124,7 @@ def _state(actor, brain, now):
 
 def _target(actor, state, now):
     from bot_ai import observable
+    from boss_difficulty import pve_sight
     from pve_tactics import weapon_line
 
     arena, pos = actor.arena, actor.position_at(now)
@@ -132,7 +133,7 @@ def _target(actor, state, now):
     visible = [a for a in arena.actors.values()
                if not a.info.get('map_object') and not a.info.get('pve_hostage')
                and not a.in_stasis() and a.is_area_targetable()
-               and observable(arena, actor, a, now, NOTICE_RANGE)]
+               and observable(arena, actor, a, now, pve_sight(actor, NOTICE_RANGE))]
     visible.sort(key=lambda a: (math.dist(pos, a.position_at(now)), a.id))
     visible = visible[:16]
     if not visible:
@@ -218,8 +219,9 @@ def tick(actor, brain, now):
     archetype = BINDINGS[arena.geometry.id, actor.info['npc_template']]
     state = _state(actor, brain, now)
     packets = []
+    from boss_difficulty import pve_scale
     if now >= state['notice_at']:
-        state['notice_at'] = now+PERCEPTION_MS
+        state['notice_at'] = now+pve_scale(actor, 'notice', PERCEPTION_MS)
         brain['notice_at'] = state['notice_at']
         target = _target(actor, state, now)
         boundary = not (actor.motion and actor.motion[3] > now)
@@ -230,7 +232,7 @@ def tick(actor, brain, now):
                          position=point, observed_at=now, end=now+MEMORY_MS)
             if boundary and (changed or now >= state['next_tick_at']):
                 _set_goal(brain, _goal(actor, state, target, now, archetype))
-                state['next_tick_at'] = now+PLAN_MS
+                state['next_tick_at'] = now+pve_scale(actor, 'notice', PLAN_MS)
             pos = actor.position_at(now)
             if math.dist(pos, point) <= actor.pve_fire_range and weapon_line(actor, pos, point, now):
                 aim = point
@@ -250,7 +252,7 @@ def tick(actor, brain, now):
             if remembered and archetype != 'siege':
                 if boundary and now >= state['next_tick_at']:
                     _set_goal(brain, state['position'])
-                    state['next_tick_at'] = now+PLAN_MS
+                    state['next_tick_at'] = now+pve_scale(actor, 'notice', PLAN_MS)
             else:
                 state['target'], state['end'] = None, 0
                 state['next_tick_at'] = now

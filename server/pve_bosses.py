@@ -82,11 +82,12 @@ def shot(actor, dest, now, target=None):
         return []
     # Persist only ordinary data. `finish` and queued due time already belong
     # to the VERSION1 checkpoint time schema; cast identity survives restore.
+    from boss_difficulty import pve_scale
     cast = dict(start=start, dest=dest, target=target.id, target_generation=target.generation,
-                generation=actor.generation, finish=now+CHARGE_MS,
+                generation=actor.generation, finish=now+pve_scale(actor, 'telegraph', CHARGE_MS),
                 raw=D(1000)+actor.combat_stat('iEgAtk', now))
     actor.pve_boss_cast = cast
-    actor.cooldowns[0] = now+INTERVAL_MS
+    actor.cooldowns[0] = now+pve_scale(actor, 'cycle', INTERVAL_MS)
     actor._queue(cast['finish'], 'pve_boss_ray', cast)
     return [scene(skills=(skill_event(SKILL, start, dest, target.id, owner=actor.id, ready=1),))]
 

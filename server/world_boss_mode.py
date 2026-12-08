@@ -9,6 +9,7 @@ from melee_common import in_strip
 from pve_npc import PveNpc
 from pve_shots import targets
 from world_boss_store import MAP, MAX_HP
+import boss_difficulty
 
 ENERGY_FLAT = (0, 400, 600, 800, 1000, 1500, 2000, 2500)
 # HTML5 user balance 2026-11-15: exactly 100 physical and energy armor.
@@ -22,7 +23,7 @@ def install(arena, now):
     arena.pk = dict(begin=ready, end=now+meta['remaining_ms'], intro_until=ready,
         intro_buffs=[(1, arena.new_id(6), arena.new_id(6), arena.new_id(6))],
         finished=False, winner=0, scores={1: 0, 2: 0}, stats={1: [0]*21},
-        world_boss=dict(damage=D(0), boss=None, energy=0, energy_end_at=0, beam=None,
+        world_boss=dict(difficulty=boss_difficulty.current(), damage=D(0), boss=None, energy=0, energy_end_at=0, beam=None,
             spawns=[dict(point=1, spawn_due_at=ready+1000),
                     dict(point=33, spawn_due_at=ready+10000), dict(point=37, spawn_due_at=ready+10000)]))
     arena.queue(ready, arena.player.on_spawn)
@@ -60,7 +61,7 @@ def spawn(arena, point, now, *, summoned=False):
     else:
         npc=WorldBossNpc(arena,ident,info,2,tuple(definition['position']))
     npc.generation=generation
-    npc.wb_cycle_at = now + 8000
+    npc.wb_cycle_at = now + boss_difficulty.of(arena)['cycle']
     npc.wb_life_end_at = now+30000 if summoned else 0
     if point == 1:
         arena.pk['world_boss']['boss'] = ident
@@ -218,7 +219,21 @@ def player_event(actor, now, kind, data):
     return packets
 
 
-def _patrol(actor, now):
+def _choose_target(actor, seen, now, focus):
+    pos = actor.position_at(now)
+    if focus == 'weakest':
+        return min(seen, key=lambda a: (a.hp/max(D(1), a.max_hp), math.dist(pos, a.position_at(now)), a.id), default=None)
+    return min(seen, key=lambda a: (math.dist(pos, a.position_at(now)), a.id), default=None)
+
+
+def _predict(target, now, lead_ms, level):
+    """Where the target will be along its current movement (0 lead = now)."""
+    if not level['lead'] or lead_ms <= 0:
+        return target.position_at(now)
+    return target.position_at(now + round(lead_ms*level['lead']))
+
+
+def _patrol(actor, now, target=None):
     data = actor.arena.geometry.data
     definition = next(r for r in data['world_boss_spawns'] if r['point']==actor.info['point'])
     nodes = next(g['points'] for g in data['world_boss_logic'] if g['id']==definition['logic'])
@@ -228,7 +243,18 @@ def _patrol(actor, now):
         if not node or not node['next']:
             return pos
         choices = [i for i in node['next'] if i!=actor.route_previous] or node['next']
-        end = actor.arena.rng.choice(choices)
+        hunt = boss_difficulty.of(actor.arena)['hunt']
+        if target is not None and hunt and actor.arena.rng.random() < hunt:
+            # Harder levels walk the authored branch that ends nearest the target.
+            goal = target.position_at(now)
+            def reach(i):
+                e = next((p for p in data['pve_paths'] if set(p['ends'])=={actor.route_point,i}), None)
+                if not e: return math.inf
+                tail = e['points'][-1] if e['ends'][0]==actor.route_point else e['points'][0]
+                return math.dist(tail, goal)
+            end = min(node['next'], key=lambda i: (reach(i), i))
+        else:
+            end = actor.arena.rng.choice(choices)
         edge = next((p for p in data['pve_paths'] if set(p['ends'])=={actor.route_point,end}), None)
         if edge:
             points = edge['points'] if edge['ends'][0]==actor.route_point else list(reversed(edge['points']))
@@ -272,15 +298,18 @@ def tick(arena, now):
             continue
         brain = arena.bot_brains.setdefault(actor.id,dict(path=[],notice_at=0))
         if now >= brain['notice_at']:
-            brain['notice_at']=now+200
-            seen=[a for a in arena.actors.values() if observable(arena,actor,a,now,2000 if boss else 600)]
-            target=min(seen,key=lambda a:(math.dist(actor.position_at(now),a.position_at(now)),a.id),default=None)
+            level=boss_difficulty.of(arena)
+            brain['notice_at']=now+level['notice']
+            seen=[a for a in arena.actors.values() if observable(arena,actor,a,now,level['sight'][0 if boss else 1])]
+            target=_choose_target(actor,seen,now,level['focus'] if boss else 'nearest')
             pos=actor.position_at(now)
             if target:
                 dest=target.position_at(now)
                 in_range=math.dist(pos,dest) <= (2000 if boss else 100)
-                brain['goal']=_patrol(actor,now) if boss else pos if in_range else dest
-                if in_range:packets+=actor.cast(0,pos,dest,target.id,now)
+                brain['goal']=_patrol(actor,now,target) if boss else pos if in_range else _predict(target,now,300,level)
+                if in_range:
+                    if boss:dest=_predict(target,now,actor.basic_flight_ms(pos,dest),level)
+                    packets+=actor.cast(0,pos,dest,target.id,now)
             else:brain['goal']=_patrol(actor,now)
         if brain.get('goal') is not None:
             packets += walk(arena,actor,brain,brain['goal'],now)
@@ -316,6 +345,16 @@ class WorldBossNpc(PveNpc):
         self.wb_cast_until=0; self.wb_weak_until=0; self.wb_life_end_at=0
         self.pve_fire_range=2000 if self.info['world_boss_main'] else 100
 
+    def _speed(self,now):
+        base=super()._speed(now)
+        return round(base*boss_difficulty.of(self.arena)['speed']) if base>0 else base
+
+    def basic_flight_ms(self,start,dest):
+        from combat_data import table_row
+        row=table_row('SkillTemplate_table.xml',nId=1020092)
+        speed=max(1,int(row['iFlyRange'])*1000/max(1,int(row['iLifeTime'])))
+        return round(math.dist(start,dest)*1000/speed)
+
     def cc_immune(self,now,*,slow=False):
         return self.info['world_boss_main'] or super().cc_immune(now,slow=slow)
 
@@ -335,7 +374,7 @@ class WorldBossNpc(PveNpc):
                 or self.cooldowns[0]>now or now<self.wb_cast_until or now<self.wb_weak_until):return []
         target=self.arena.actors.get(target)
         if not target or not target.alive:return []
-        self.cooldowns[0]=now+(2000 if self.info['world_boss_main'] else 1500)
+        self.cooldowns[0]=now+boss_difficulty.of(self.arena)['attack'][0 if self.info['world_boss_main'] else 1]
         if self.info['world_boss_main']:
             packets=self.shoot(1020092,start,dest,now,target.max_hp*D('.05'),school='true',basic=True)
             # Tag the just-created flight, preserving native collision/defenses.
@@ -357,36 +396,42 @@ class WorldBossNpc(PveNpc):
 
     def special(self,now):
         from bot_ai import observable,stop
-        phase=self.wb_phase;self.wb_phase=(phase+1)%5;self.wb_cycle_at+=8000
+        level=boss_difficulty.of(self.arena)
+        phase=self.wb_phase;self.wb_phase=(phase+1)%5;self.wb_cycle_at+=level['cycle']
         if phase==4:
-            self.wb_weak_until=now+5000
-            return stop(self,now)+self._buff(10200961,now,duration=5000)+self._buff(10200962,now,duration=5000)+self._buff(10200963,now,duration=5000)
-        seen=[t for t in self.arena.actors.values() if observable(self.arena,self,t,now,2000)]
-        target=min(seen,key=lambda t:(math.dist(self.position_at(now),t.position_at(now)),t.id),default=None)
+            weak=level['weak'];self.wb_weak_until=now+weak
+            return stop(self,now)+self._buff(10200961,now,duration=weak)+self._buff(10200962,now,duration=weak)+self._buff(10200963,now,duration=weak)
+        seen=[t for t in self.arena.actors.values() if observable(self.arena,self,t,now,max(2000,level['sight'][0]))]
+        target=_choose_target(self,seen,now,level['focus'])
         if target is None:return []
-        start=self.position_at(now);dest=target.position_at(now)
-        delay=(500,1000,1000,1000)[phase]
+        delay=max(250,round((500,1000,1000,1000)[phase]*level['telegraph']))
+        # Smarter levels aim where the target will be when the skill lands.
+        start=self.position_at(now);dest=_predict(target,now,delay,level)
         self.wb_cast_until=now+delay
         packets=stop(self,now)
         if phase==0:
             positions=[dest]
-            for _ in range(4):
-                candidates=[(x,y) for x in range(108,self.arena.geometry.width-108,72)
+            near=[(x,y) for x in range(108,self.arena.geometry.width-108,72)
+                        for y in range(108,self.arena.geometry.height-108,72)
+                        if self.arena.geometry.can_walk_to((x,y)) and 72<=math.dist((x,y),dest)<=216]
+            for index in range(4):
+                pool=near if index+1<level['quake_near'] else None
+                candidates=[p for p in (pool or [(x,y) for x in range(108,self.arena.geometry.width-108,72)
                                   for y in range(108,self.arena.geometry.height-108,72)
-                                  if self.arena.geometry.can_walk_to((x,y)) and (x,y) not in positions]
+                                  if self.arena.geometry.can_walk_to((x,y))]) if p not in positions]
                 if candidates:positions.append(self.arena.rng.choice(candidates))
             for pos in positions:
                 ident,packet=self.add_object(10200931,pos);packets.append(packet)
-                self._queue(now+500,'world_boss_quake',pos,ident,self.generation)
+                self._queue(now+delay,'world_boss_quake',pos,ident,self.generation)
         elif phase==1:
             packets.append(scene(skills=(self._skill_event(1020095,start,dest,ready=1),)))
-            self._queue(now+1000,'world_boss_laser',start,dest,self.generation)
+            self._queue(now+delay,'world_boss_laser',start,dest,self.generation)
         elif phase==2:
             packets.append(scene(skills=(self._skill_event(1020094,start,start,ready=1),)))
-            self._queue(now+1000,'world_boss_summon',self.generation)
+            self._queue(now+delay,'world_boss_summon',self.generation)
         else:
             ident,packet=self.add_object(10200931,dest);packets.append(packet)
-            self._queue(now+1000,'world_boss_hole_start',dest,ident,self.generation)
+            self._queue(now+delay,'world_boss_hole_start',dest,ident,self.generation)
         return packets
 
     def _event(self,now,kind,data):

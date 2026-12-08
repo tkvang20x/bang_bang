@@ -431,6 +431,34 @@ def handle(handler):
             except tank_balance.BalanceError as exc:
                 raise AdminError(400, 'balance_invalid', str(exc)) from exc
             return _send(handler, 200, dict(ok=True, row=row))
+        if path == PREFIX + 'tanks/stats' and not mutation:
+            import tank_balance
+            if parsed.query:
+                raise AdminError(400, 'query_invalid', 'Danh sách chỉ số tank không nhận tham số URL.')
+            with storage.connection() as db:
+                return _send(handler, 200, dict(ok=True, **tank_balance.stat_listing(db)))
+        if path == PREFIX + 'tanks/stats/save' and mutation:
+            import tank_balance
+            try:
+                with storage.connection() as db:
+                    row = tank_balance.save_stats(db, body)
+            except tank_balance.BalanceError as exc:
+                raise AdminError(400, 'stats_invalid', str(exc)) from exc
+            return _send(handler, 200, dict(ok=True, row=row))
+        if path == PREFIX + 'boss' and not mutation:
+            import boss_difficulty
+            if parsed.query:
+                raise AdminError(400, 'query_invalid', 'Độ khó boss không nhận tham số URL.')
+            with storage.connection() as db:
+                return _send(handler, 200, dict(ok=True, **boss_difficulty.listing(db)))
+        if path == PREFIX + 'boss/save' and mutation:
+            import boss_difficulty
+            try:
+                with storage.connection() as db:
+                    data = boss_difficulty.save(db, body)
+            except boss_difficulty.DifficultyError as exc:
+                raise AdminError(400, 'boss_invalid', str(exc)) from exc
+            return _send(handler, 200, dict(ok=True, **data))
         if path == PREFIX + 'recipients' and not mutation:
             values = _query(parsed.query, {'q', 'offset', 'limit'})
             offset, limit = _page(values, maximum=100)

@@ -100,6 +100,15 @@ class PveNpc(TankActions):
 
     def sync_speed(self, now): return []
 
+    def _speed(self, now):
+        # Admin boss difficulty (campaign bosses only; normal = authored).
+        base = super()._speed(now)
+        if base <= 0:
+            return base
+        from boss_difficulty import pve_boss
+        level = pve_boss(self)
+        return base if level is None or level['speed'] == 1 else round(base*level['speed'])
+
     @property
     def taunt_mobile(self):
         return (not self.info.get('pve_hostage') and not self.info.get('pve_stationary')
@@ -210,6 +219,11 @@ class PveNpc(TankActions):
             self.cooldowns[0]=now+(self.pve_count-1)*self.pve_break+self.fire_interval(now)
             for i in range(1,self.pve_count):
                 self._queue(now+i*self.pve_break,'pve_burst',self.generation,target)
+        from boss_difficulty import pve_aim, pve_boss
+        level = pve_boss(self)
+        if level is not None and level['attack'] != 1:
+            self.cooldowns[0] = now+max(1, round((self.cooldowns[0]-now)*level['attack']))
+        dest = pve_aim(self, start, dest, self.arena.actors.get(target), now)
         return self._shot(dest, now, self.arena.actors.get(target))
 
     def _flight(self,flight,now):

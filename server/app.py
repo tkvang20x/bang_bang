@@ -36,6 +36,7 @@ VERSION_QUERY = re.compile(r"(?:^|&)v=[^&]+")
 # Text assets (catalog JSON is tens of MB) are sent gzip-compressed when the
 # browser allows it. Compressed bodies are cached per (path, mtime, size).
 GZIP_SUFFIXES = (".json", ".js", ".css", ".html", ".xml", ".svg", ".txt")
+STATIC_MEDIA_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".swf", ".mp3", ".ogg", ".wav")
 GZIP_MIN_BYTES = 2048
 _GZIP_CACHE: dict[str, tuple[int, int, bytes]] = {}
 _GZIP_LOCKS: dict[str, threading.Lock] = {}
@@ -216,6 +217,11 @@ class Handler(SimpleHTTPRequestHandler):
             elif lower.endswith(('.js', '.css')) and VERSION_QUERY.search(parsed.query or ''):
                 # Modules/stylesheets requested through a bumped `?v=` tag:
                 # skip ~300 revalidation round trips per page load for a day.
+                self.send_header('Cache-Control', 'public, max-age=86400')
+            elif lower.endswith(STATIC_MEDIA_SUFFIXES):
+                # Art/sound requested by bare URL (small UI pieces): reuse for a
+                # day instead of a 304 round trip per image on every screen.
+                # Battle/HUD URLs carry ?v=<sha256> and are immutable above.
                 self.send_header('Cache-Control', 'public, max-age=86400')
         if admin_buff.page_path(path):
             self.send_header('Cache-Control', 'no-store')
@@ -476,6 +482,9 @@ def main() -> None:
     world_boss_store.initialize()
     import tank_balance
     tank_balance.initialize()
+    tank_balance.initialize_stats()
+    import boss_difficulty
+    boss_difficulty.initialize()
     if args.enable_admin_buff:
         import admin_buff
         key_path = admin_buff.enable(args.admin_key_file, public=args.admin_public)

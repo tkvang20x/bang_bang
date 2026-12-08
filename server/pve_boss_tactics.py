@@ -174,10 +174,11 @@ def eye_shot(actor, dest, now, target=None):
     if state['remaining'] <= 0:
         state['remaining'] = state['phase']
         state['cycle_phase'] = state['phase']
+    from boss_difficulty import pve_scale
     start = actor.position_at(now)
     dest = _aim(actor, target, now, state['phase'] >= 2)
     cast = dict(start=start, dest=dest, target=target.id, target_generation=target.generation,
-        generation=actor.generation, finish=now+WARNING_MS,
+        generation=actor.generation, finish=now+pve_scale(actor, 'telegraph', WARNING_MS),
         raw=D(1000)+actor.combat_stat('iEgAtk', now), tactics_version=1)
     actor.pve_boss_cast = cast
     actor.cooldowns[0] = cast['finish']+GAP_MS
@@ -198,7 +199,8 @@ def interrupted(actor, now):
     state = getattr(actor, 'pve_boss_tactics', None)
     if state is not None:
         state['remaining'] = 0
-        state['next_tick_at'] = now+RECOVERY_MS[state['phase']]
+        from boss_difficulty import pve_scale
+        state['next_tick_at'] = now+pve_scale(actor, 'cycle', RECOVERY_MS[state['phase']])
         actor.cooldowns[0] = max(actor.cooldowns.get(0, 0), state['next_tick_at'])
 
 
@@ -209,7 +211,8 @@ def eye_release(actor, cast, now):
     actor.pve_boss_cast = None
     state = _state(actor, now)
     state['remaining'] = max(0, state['remaining']-1)
-    state['next_tick_at'] = now+(GAP_MS if state['remaining'] else RECOVERY_MS[state['cycle_phase']])
+    from boss_difficulty import pve_scale
+    state['next_tick_at'] = now+pve_scale(actor, 'cycle', GAP_MS if state['remaining'] else RECOVERY_MS[state['cycle_phase']])
     actor.cooldowns[0] = state['next_tick_at']
     packets = [scene(skills=(skill_event(SKILL, cast['start'], cast['dest'], cast['target'],
         owner=actor.id, ready=0),))]

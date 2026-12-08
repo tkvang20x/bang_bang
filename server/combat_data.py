@@ -82,6 +82,8 @@ def active_buff_effect_types(templates):
 
 def tank_stats(tank_id, level, strength=0):
     stats = table_row('TankUpTemplate_table.xml', nTankId=tank_id, nLevel=level)
+    import tank_balance  # admin stat overrides (web admin "Chỉ số tank")
+    tank_balance.apply_stat_overrides(tank_id, stats)
     if strength:
         row = table_row('TankStrengthenTemplate_table.xml', nTankId=tank_id,
                         nTankLevel=level, nLevel=strength)

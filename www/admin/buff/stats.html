@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Bang Bang · Chỉ số tank</title>
+  <link rel="stylesheet" href="./admin.css?v=m81331">
+  <link rel="stylesheet" href="./tanks.css?v=m81348-tank-1">
+  <link rel="stylesheet" href="./stats.css?v=m81349-stats-1">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">BB</span><div><p class="eyebrow">BANG BANG · QUẢN TRỊ</p><h1>Chỉ số tank</h1></div></div>
+    <nav class="top-actions" aria-label="Điều hướng"><span id="session-status" class="status-pill">Đang kiểm tra…</span><a href="./">Tiếp tế &amp; tài khoản</a><a href="./tanks.html">% damage</a><a href="./boss.html">Độ khó boss</a><a href="/html5/">Mở game ↗</a></nav>
+  </header>
+  <main class="tb-main">
+    <section id="unlock-panel" class="unlock-card" hidden aria-labelledby="unlock-title">
+      <p class="eyebrow">QUẢN TRỊ</p><h2 id="unlock-title">Mở khóa quản trị</h2>
+      <form id="unlock-form"><label for="secret">Khóa quản trị riêng</label><div class="unlock-fields"><input id="secret" type="password" autocomplete="off" spellcheck="false" required><button type="submit" class="primary">Mở khóa</button></div></form>
+      <p id="unlock-message" role="status" class="notice"></p>
+    </section>
+
+    <div id="workspace" hidden>
+      <section class="tb-intro">
+        <div>
+          <p class="eyebrow">ÁP DỤNG TỪ TRẬN TIẾP THEO</p>
+          <h2>Chỉnh trực tiếp máu, tấn công, giáp, tốc độ…</h2>
+          <p class="muted">Nhập giá trị tank có ở <strong>cấp <span id="ref-level">6</span></strong>. Các cấp thấp hơn đổi theo cùng tỷ lệ, cường hóa vẫn cộng thêm như cũ. Áp dụng cho mọi chế độ, cả bot dùng tank đó; trận đang diễn ra giữ chỉ số lúc vào trận. Để trống hoặc nhập lại giá trị gốc là bỏ chỉnh.</p>
+        </div>
+        <div class="tb-legend" aria-hidden="true"><span class="tb-badge up">Tăng</span><span class="tb-badge down">Giảm</span><span class="tb-badge same">Gốc</span></div>
+      </section>
+
+      <div class="st-layout">
+        <section class="panel tb-panel st-list" aria-labelledby="list-title">
+          <div class="tb-toolbar">
+            <h3 id="list-title">Tank <span id="count" class="muted small"></span></h3>
+          </div>
+          <div class="tb-filters st-filters">
+            <label class="tb-search"><span class="sr-only">Tìm tank</span><input id="search" type="search" placeholder="Tìm tên hoặc ID…" autocomplete="off"></label>
+            <label class="tb-check"><input id="only-changed" type="checkbox"> Đã chỉnh</label>
+          </div>
+          <ul id="tanks" class="st-tanks" role="listbox" aria-label="Chọn tank"><li class="muted">Đang tải…</li></ul>
+        </section>
+
+        <section class="panel tb-panel st-editor" aria-labelledby="editor-title">
+          <div class="tb-toolbar">
+            <div><h3 id="editor-title">Chọn một tank</h3><span id="editor-id" class="tb-id"></span></div>
+            <div class="tb-actions">
+              <button id="reset-all" type="button" class="quiet" disabled>Về chỉ số gốc</button>
+              <button id="save" type="button" class="primary" disabled>Lưu</button>
+            </div>
+          </div>
+          <p id="message" role="status" aria-live="polite" class="notice"></p>
+          <form id="editor" class="st-grid" hidden></form>
+        </section>
+      </div>
+
+      <section class="panel tb-panel" aria-labelledby="log-title">
+        <h3 id="log-title">Lịch sử thay đổi gần đây</h3>
+        <ol id="changes" class="tb-changes"><li class="muted">Chưa có thay đổi.</li></ol>
+      </section>
+    </div>
+  </main>
+  <script type="module" src="./stats.js?v=m81349-stats-1"></script>
+</body>
+</html>
