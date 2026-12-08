@@ -7,6 +7,7 @@ import {NativeEffectClock, isNativeEffectMovie, nativeEffectSample} from './m83_
 import {nativeFileFrame} from './m81314_file_timeline.js';
 import {isPveMap} from './m81314_protocol.js';
 import {OfflinePveEffects, isOfflineBossCue, isLocalDookuSkill} from './m81323_pve_effects.js';
+const SILENT_PART_SOUNDS = /sound\/npc\/tiegeda_bufen\.mp3$/i;
 
 // ProcessManager.normalTick follows the current TankLoader's 24fps stage.
 // This is the source-defined nominal cadence, not a measured Flash runtime FPS.
@@ -340,6 +341,9 @@ export class BattleEffects {
       if (event.hp > 0) {
         if (!(event.delta < 0)) return;
         resource = npc?.resources?.szPartSound;
+        // Indestructible steel pillars (Star Wars rayspillar/iron blocks) ring
+        // on every bullet; that clang is dropped.
+        if (SILENT_PART_SOUNDS.test(resource?.logical || resource?.assetRef || '')) return;
       } else {
         const life = `${object.objectId}:${object.lifeEpoch ?? 0}`;
         if (this.destroyedSounds.has(life)) return;

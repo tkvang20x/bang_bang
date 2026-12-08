@@ -1,6 +1,7 @@
 // SettingsAudioProxy defaults; SystemSetModel keeps these preferences locally.
 export const MENU_AUDIO_DEFAULTS=Object.freeze({musicOn:true,effectsOn:true,musicVolume:50,effectsVolume:60});
 const STORAGE_KEY='bangbang.html5.audio.v1';
+const CUE_MAX_BYTES=32768;
 export function menuAudioPreferences(value={}) {
   const volume=(key)=>Number.isFinite(Number(value[key]))?Math.max(0,Math.min(100,Math.round(Number(value[key])))):MENU_AUDIO_DEFAULTS[key];
   return {musicOn:typeof value.musicOn==='boolean'?value.musicOn:true,effectsOn:typeof value.effectsOn==='boolean'?value.effectsOn:true,
@@ -31,9 +32,18 @@ export class M82MenuAudio {
   }
   reset(){return this.setPreferences(MENU_AUDIO_DEFAULTS);}
   canPlay(){return !this.disposed&&this.active&&this.unlocked&&!globalThis.document?.hidden;}
+  // Short clips (gameroom.mp3 is ~0.2 s) are entry cues, not BGM: looping one
+  // gives a constant beep in the room/map-select screen. Play it once and keep
+  // the lobby music running underneath.
+  isCue(asset){return !!asset&&Number(asset.bytes)>0&&Number(asset.bytes)<CUE_MAX_BYTES;}
   track() {
     const key=this.catalog?.screens?.[this.screen]??this.catalog?.phases?.[this.phase];
-    return key?this.catalog?.assets?.[key]:null;
+    const asset=key?this.catalog?.assets?.[key]:null;
+    if(this.isCue(asset)){
+      if(this.cueKey!==key){this.cueKey=key;this.effect(key);}
+      return this.catalog?.assets?.[this.catalog?.screens?.lobby||'hall']||null;
+    }
+    this.cueKey=null;return asset;
   }
   sync() {
     if(this.disposed)return;

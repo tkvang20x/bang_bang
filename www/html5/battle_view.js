@@ -10,6 +10,7 @@ import {SpectatorCamera} from './spectator.js';
 import {BattleTeamHud} from './battle_team.js';
 import {selfKdaView} from './team_hud_state.js';
 import {SceneItemRenderer} from './scene_items.js';
+import {AirDropView} from './m814_air_drop.js';
 import {actorAppearance, aiNpcTemplate, actorLifeBarVisible, mapNpcDisplayTemplate,
   nativeNpcImageField} from './tank_appearance.js';
 import {distanceFrame, nativeLinkRotation, NativeScreenShake} from './m6_visuals.js';
@@ -208,6 +209,7 @@ export class BattleView {
         this.shake.trigger(type, owner, this.client.combat?.selfObjectId, now);
       });
     this.sceneItems = new SceneItemRenderer(store, resource => resourceSequence(store, resource));
+    this.airDrops = new AirDropView();
     this.frameTimes = []; this.drawTimes = []; this.frames = 0; this.lastFrameAt = null;
     this.lastHudAt = 0; this.resultSeen = null; this.error = null; this.animationStart = 0;
     this.positions = new Map(); this.buffFirstSeen = new Map(); this.bodyTimelines = new Map(); this.metrics = {};
@@ -349,7 +351,7 @@ export class BattleView {
       this.pveBossHud.reset();
       this.nativeStatuses.clear(); this.nativeSpeedTrails.clear(); this.nativeCannons.clear();
       this.lastFrameAt = null;
-      this.effects.reset(); this.sceneItems.reset();
+      this.effects.reset(); this.sceneItems.reset(); this.airDrops.reset();
       this.surface.clear(); this.context.clearRect(0, 0, this.width || 1, this.height || 1);
       $('battle-result').hidden = true; this.resultSeen = null; this.resultViewport = null;
       this.postmatch.reset();
@@ -416,7 +418,7 @@ export class BattleView {
     }
     if (this.combatSeen !== state) {
       this.recovery.clear();
-      this.combatSeen = state; this.effects.reset(); this.sceneItems.reset();
+      this.combatSeen = state; this.effects.reset(); this.sceneItems.reset(); this.airDrops.reset();
       this.positions.clear(); this.buffFirstSeen.clear(); this.stunSeen?.clear(); this.bodyTimelines.clear();
       this.nativeBodies.clear(); this.companionClocks.clear(); this.skillNames?.reset();
       this.pveBossHud.reset();
@@ -528,6 +530,8 @@ export class BattleView {
       }
       for (const object of underSky.sort((a, b) => a.y - b.y || a.x - b.x)) this.drawNpc(object, now);
       if (this.prepared.map.sky) this.drawMapImage(this.prepared.map.sky);
+      if (this.airDrops.consume(state, now)) this.message('Máy bay tiếp tế đang thả hòm!');
+      this.airDrops.draw(this, now);
       this.drawProjectiles(state, now, 'above-actors');
       this.effects.draw('above-actors', now, this.drawSequence);
       this.skillNames?.draw(now, this.drawSequence);

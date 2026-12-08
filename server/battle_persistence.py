@@ -34,7 +34,7 @@ TIMES.add('turret_next_shot_at')
 TIMES.update(('capture_started_at','score_due_at','intro_until','flag_order_until'))
 TIMES.update(('avoid_allies_until','avoid_repath_at'))
 TIMES.update(('spawn_due_at','wave_due_at'))
-TIMES.update(('air_drop_due_at','quest_due_at'))
+TIMES.update(('air_drop_due_at','air_land_at','quest_due_at'))
 TIMES.update(('energy_ready_at','electric_ready_at','portal_ready_at'))
 TIMES.update(('time_combat_until','e_gap_until'))
 TIMES.update(('energy_end_at','wb_cycle_at','wb_cast_until','wb_weak_until','wb_life_end_at'))
@@ -302,7 +302,7 @@ def resume_packets(arena, viewer=None):
         return [settlement(arena)]
     if arena.pk:
         from map_objects import item_packet
-        packets.extend(item_packet(arena,item) for item in arena.pk.get('drops',{}).values())
+        packets.extend(item_packet(arena,item,now) for item in arena.pk.get('drops',{}).values())
     if arena.geometry.id in (30,40) and arena.pk.get('round_phase')=='result':
         remaining=max(0,arena.pk['round_reset_at']-now)
         for owner,ident,template in arena.pk.get('result_locks',[]):

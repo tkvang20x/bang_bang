@@ -1,5 +1,6 @@
 import {visualPosition} from './combat_state.js';
 import {worldBossDirectSceneVisual} from './m81330_assets.js';
+import {airDropFalling} from './m814_air_drop.js';
 
 // BattleObjectTool.getObjectType and TankActions.add_object: top six bits are
 // the native object kind. A table/template ID alone is not an object kind.
@@ -88,6 +89,7 @@ export class SceneItemRenderer {
     const live = new Set();
     for (const object of Object.values(state.objects)) {
       if (object.removed || (object.objectId >>> 26) !== 4) continue;
+      if (airDropFalling(object, now)) continue; // supply crate still under its parachute
       const template = sceneItemTemplate(catalog, object);
       if (!template) {
         if (!this.missing.has(object.templateId)) {

@@ -284,18 +284,25 @@ def install(arena):
             arena.actors[obj.id]=obj
 
 
-def item_packet(arena,item):
-    return 1556,struct.pack('<IIIhhiBiIiH',arena.scene_id,item['id'],item['template'],*item['pos'],1,0,1,0,0,0)
+# Supply plane: the crate is announced this long before it touches down so the
+# client can fly the plane over and drop it. The S1556 shield field (unused by
+# scene items) carries the remaining milliseconds until landing.
+AIR_DROP_LEAD_MS = 3000
+
+
+def item_packet(arena,item,now=None):
+    falling=max(0,min(AIR_DROP_LEAD_MS,item.get('air_land_at',0)-now)) if now is not None else 0
+    return 1556,struct.pack('<IIIhhiBiIiH',arena.scene_id,item['id'],item['template'],*item['pos'],1,0,1,0,falling,0)
 
 
 def air_drop_tick(arena,now):
     """Approved map1/map4: one public drop every minute, saved with the arena."""
     if arena.pk['finished'] or now<arena.pk['air_drop_due_at']:return []
     item=dict(id=arena.new_id(4),template=arena.rng.choice(PICKUPS+(30110,) if arena.geometry.id in (12,14,50,169) else PICKUPS),
-              pos=tuple(arena.rng.choice(arena.geometry.data['air_drops'])))
+              pos=tuple(arena.rng.choice(arena.geometry.data['air_drops'])),air_land_at=now+AIR_DROP_LEAD_MS)
     arena.pk.setdefault('drops',{})[item['id']]=item
     arena.pk['air_drop_due_at']+=60000
-    return [item_packet(arena,item)]
+    return [item_packet(arena,item,now)]
 
 
 def drop_item(arena,pos):
@@ -324,6 +331,7 @@ def tick(arena,now):
                     and repair_contact(arena,box,pos,now)):
                 packets+=box.start_repair(tank,now);break
     for ident,item in list(arena.pk.setdefault('drops',{}).items()):
+        if now<item.get('air_land_at',0):continue  # still under the parachute
         for tank in sorted(tanks,key=lambda a:a.id):
             if math.dist(tank.position_at(now),item['pos'])>48:continue
             if item['template']==30110:
