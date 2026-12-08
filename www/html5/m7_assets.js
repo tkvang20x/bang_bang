@@ -19,6 +19,24 @@ const NATIVE_HIT_LOGICAL = 'zh_CN/sound/death/hitbody.mp3';
 
 // M7 adds original Flash presentation dependencies for Robo only. M6's
 // source catalog, native server, map geometry and gameplay remain unchanged.
+/** Skill icons of every tank are `hud.skills[id].asset`; keep the roster's. */
+export function rosterSkillIconFilter(hud, battleCatalog, scene) {
+  const all = new Set(), keep = new Set();
+  for (const row of Object.values(hud.skills || {})) if (row?.asset?.url) all.add(row.asset.url);
+  for (const character of scene.characters || []) {
+    for (const id of battleCatalog?.tanks?.[String(character.tankId)]?.skillIds || []) {
+      const url = hud.skills?.[String(id)]?.asset?.url;
+      if (url) keep.add(url);
+    }
+  }
+  const wanted = asset => !asset?.url || !all.has(asset.url) || keep.has(asset.url);
+  return {
+    keep, all,
+    list: values => (values || []).filter(wanted),
+    object: values => Object.fromEntries(Object.entries(values || {}).filter(([, asset]) => wanted(asset))),
+  };
+}
+
 export class M7Assets extends M6Assets {
   constructor(options = {}) {
     super(options);
@@ -172,6 +190,7 @@ export class M7Assets extends M6Assets {
       while (queue.length) {
         const asset = queue.shift();
         if (pin && !this.roboLazyPages.has(asset.url)) this.pinnedUrls.add(asset.url);
+        this.roboSceneUrls?.add(asset.url);
         await this.loadImage(asset);
       }
     }));
@@ -194,7 +213,7 @@ export class M7Assets extends M6Assets {
       let reserved = true;
       let url = null;
       try {
-        url = URL.createObjectURL(new Blob([data], {type: 'image/png'}));
+        url = URL.createObjectURL(new Blob([data])); // PNG or its WebP twin
         const image = new Image(); image.decoding = 'async';
         await new Promise((resolve, reject) => {
           image.onload = resolve; image.onerror = () => reject(new Error(`Không giải mã được ${asset.logical || asset.url}.`));
@@ -275,53 +294,73 @@ export class M7Assets extends M6Assets {
     // scene's images: fetch/parse them while the map and roster load.
     const roboCatalogs = isPKMap(scene.mapId) ? Promise.all([this.loadRoboCatalog(), this.loadRoboExtensions()]) : null;
     roboCatalogs?.catch(() => {});
-    const prepared = await super.prepareScene(scene, accountId);
-    if (!prepared.supported || !isPKMap(scene.mapId)) return prepared;
+    const base = super.prepareScene(scene, accountId);
+    if (!isPKMap(scene.mapId)) return base;
+    // M6 released the previous scene synchronously above, so this generation
+    // is the new scene's. HUD art downloads alongside the map and roster
+    // instead of after them; the C552 gate still waits for both.
     const generation = this.sceneGeneration;
-    const [catalog, extensions] = await roboCatalogs;
-    const maps = {...catalog.maps,...prepared.catalog.pkPresentation?.maps,...prepared.catalog.modePresentation?.maps,
-      ...prepared.catalog.pvePresentation?.maps,...prepared.catalog.worldBossPresentation?.maps};
-    const map = maps[String(scene.mapId)];
-    if (!map?.minimap) throw new Error('Thiếu minimap gốc của bản đồ PK.');
-    const roster = new Set((scene.characters || []).map(character => character.tankId));
-    const nameResources = Object.values(extensions.skillNameCatalog.skills || {})
-      .filter(binding => binding.tankIds?.some(id => roster.has(id)))
-      .map(binding => extensions.skillNameCatalog.resources[binding.logical]);
-    const portraits = (scene.characters || []).map(character => catalog.portraits?.[String(m81338VisualExternal(character,character.externalId))])
-      .filter(Boolean);
-    await this.loadRoboImages({bitmaps: catalog.bitmaps, namedBitmaps: catalog.namedBitmaps,
-      effects: Object.fromEntries(Object.entries(catalog.effects || {}).filter(([name]) => !name.startsWith('zh_CN/avatar/'))),
-      map, portraits, resources: catalog.resources, supplementIcons:catalog.pveSupplementIcons,
-      tanksSupplementIcons:catalog.m81319SupplementIcons,
-      auditedNativeIcons:catalog.m81328SupplementIcons,
-      worldBossIcons:catalog.m81330SupplementIcons,
-      microHeads: (scene.characters || []).map(character =>
-        prepared.catalog.tanks?.[String(character.tankId)]?.hudIcon).filter(Boolean)}, {pin: true});
-    await this.loadRoboImages({banner: extensions.killBannerCatalog.bitmaps, nameResources,
-      speedTrail: extensions.statusCatalog.speedTrail}, {pin: true});
-    await this.prepareNativeHitSound(extensions.statusCatalog.nativeHitSound, generation);
-    let pveBossCatalog = null;
-    if (Number(scene.roomType) === 4 && isPveMap(scene.mapId) || isWorldBossScene(scene)) {
-      if (!this.pveBossCatalogTask) this.pveBossCatalogTask = (async () => {
-        const response = await fetch('./m81315_pve_hud_catalog.json', {cache: 'no-cache'});
-        if (!response.ok) throw new Error('Không tải được thanh HP boss PvE gốc.');
-        const value = await response.json();
-        if (value.schemaVersion !== 1 || value.scope !== 'native-solo-pve-boss-hud'
-          || value.bossBar?.frames?.length !== 100 || value.bossBar.width !== 458
-          || value.bossBar.height !== 33 || value.source?.swf?.sha256 !==
-            'c01969c0c558bba3f9d1794e0ab1243ae493fe26dc027423fb4b0ec99917aafd')
-          throw new Error('Thanh HP boss PvE không khớp nguồn đã kiểm.');
-        return value;
-      })().catch(error => { this.pveBossCatalogTask = null; throw error; });
-      pveBossCatalog = await this.pveBossCatalogTask;
-      if (generation !== this.sceneGeneration) throw new Error('Giao diện thuộc trận trước đã đóng.');
-      await this.loadRoboImages(pveBossCatalog.bossBar, {pin: true});
-    }
+    this.roboSceneUrls = new Set();
+    base.catch(() => {});
+    const hudTask = (async () => {
+      const battleCatalog = await this.loadCatalog();
+      const [catalog, extensions] = await roboCatalogs;
+      const maps = {...catalog.maps,...battleCatalog.pkPresentation?.maps,...battleCatalog.modePresentation?.maps,
+        ...battleCatalog.pvePresentation?.maps,...battleCatalog.worldBossPresentation?.maps};
+      const map = maps[String(scene.mapId)];
+      if (!map?.minimap) throw new Error('Thiếu minimap gốc của bản đồ PK.');
+      const roster = new Set((scene.characters || []).map(character => character.tankId));
+      const nameResources = Object.values(extensions.skillNameCatalog.skills || {})
+        .filter(binding => binding.tankIds?.some(id => roster.has(id)))
+        .map(binding => extensions.skillNameCatalog.resources[binding.logical]);
+      const portraits = (scene.characters || []).map(character => catalog.portraits?.[String(m81338VisualExternal(character,character.externalId))])
+        .filter(Boolean);
+      // Skill icons: preload only the roster's. The HUD binds every icon as an
+      // <img> with the same versioned URL, so an icon outside this set (a
+      // borrowed or changed skill) still loads on demand when it is shown.
+      const iconFilter = rosterSkillIconFilter(catalog, battleCatalog, scene);
+      await this.loadRoboImages({bitmaps: catalog.bitmaps, namedBitmaps: catalog.namedBitmaps,
+        effects: Object.fromEntries(Object.entries(catalog.effects || {}).filter(([name]) => !name.startsWith('zh_CN/avatar/'))),
+        map, portraits, resources: iconFilter.object(catalog.resources), supplementIcons:iconFilter.list(catalog.pveSupplementIcons),
+        tanksSupplementIcons:iconFilter.list(catalog.m81319SupplementIcons),
+        auditedNativeIcons:iconFilter.list(catalog.m81328SupplementIcons),
+        worldBossIcons:isWorldBossScene(scene) ? catalog.m81330SupplementIcons : iconFilter.list(catalog.m81330SupplementIcons),
+        microHeads: (scene.characters || []).map(character =>
+          battleCatalog.tanks?.[String(character.tankId)]?.hudIcon).filter(Boolean)}, {pin: true});
+      await this.loadRoboImages({banner: extensions.killBannerCatalog.bitmaps, nameResources,
+        speedTrail: extensions.statusCatalog.speedTrail}, {pin: true});
+      await this.prepareNativeHitSound(extensions.statusCatalog.nativeHitSound, generation);
+      let pveBossCatalog = null;
+      if (Number(scene.roomType) === 4 && isPveMap(scene.mapId) || isWorldBossScene(scene)) {
+        if (!this.pveBossCatalogTask) this.pveBossCatalogTask = (async () => {
+          const response = await fetch('./m81315_pve_hud_catalog.json', {cache: 'no-cache'});
+          if (!response.ok) throw new Error('Không tải được thanh HP boss PvE gốc.');
+          const value = await response.json();
+          if (value.schemaVersion !== 1 || value.scope !== 'native-solo-pve-boss-hud'
+            || value.bossBar?.frames?.length !== 100 || value.bossBar.width !== 458
+            || value.bossBar.height !== 33 || value.source?.swf?.sha256 !==
+              'c01969c0c558bba3f9d1794e0ab1243ae493fe26dc027423fb4b0ec99917aafd')
+            throw new Error('Thanh HP boss PvE không khớp nguồn đã kiểm.');
+          return value;
+        })().catch(error => { this.pveBossCatalogTask = null; throw error; });
+        pveBossCatalog = await this.pveBossCatalogTask;
+        if (generation !== this.sceneGeneration) throw new Error('Giao diện thuộc trận trước đã đóng.');
+        await this.loadRoboImages(pveBossCatalog.bossBar, {pin: true});
+      }
+      return {catalog, extensions, maps, pveBossCatalog};
+    })();
+    hudTask.catch(() => {});
+    const prepared = await base;
+    if (!prepared.supported) return prepared;
+    const {catalog, extensions, maps, pveBossCatalog} = await hudTask;
     if (generation !== this.sceneGeneration) throw new Error('Giao diện thuộc trận trước đã đóng.');
     this.roboActive = true;
+    // HUD art is DOM-rendered; it loaded concurrently with the scene, so keep
+    // it out of the WebGL warm list (only the boss bar is drawn on canvas).
+    const sceneWarm = (prepared.graphicsWarmUrls || []).filter(url => !this.roboSceneUrls.has(url));
     const graphicsWarmUrls = pveBossCatalog
-      ? [...new Set([...(prepared.graphicsWarmUrls || []), ...pveBossCatalog.bossBar.assets.map(asset => asset.url)])]
-      : prepared.graphicsWarmUrls;
+      ? [...new Set([...sceneWarm, ...pveBossCatalog.bossBar.assets.map(asset => asset.url)])]
+      : sceneWarm;
     return {...prepared, graphicsWarmUrls, roboHudCatalog: {...catalog, maps, localizedText: {
       ...catalog.localizedText, ...extensions.buffTextCatalog.localizedText}}, pveBossCatalog, ...extensions};
   }
@@ -351,6 +390,9 @@ export class M7Assets extends M6Assets {
   releaseScene() {
     this.roboActive = false;
     this.roboNativeHitSound = null;
+    // Paged portrait sheets live behind blob: URLs owned by this scene; drop
+    // them (and revoke the URLs) instead of retaining them for the next one.
+    for (const url of [...(this.roboCssUrls?.keys() || [])]) this.evictImage(url);
     super.releaseScene();
     this.roboCssUrls?.clear(); this.roboPageUsedAt?.clear();
     this.roboHudFramePages = null;

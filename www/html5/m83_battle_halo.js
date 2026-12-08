@@ -11,14 +11,23 @@ function aborted(store, generation) {
     throw new DOMException('Tài nguyên vòng sáng thuộc trận trước đã đóng.', 'AbortError');
 }
 
+// The extension catalog is immutable per page load: fetch/parse it once.
+const extensionTasks = new Map();
+export function loadM83BattleHaloCatalog(catalogUrl = './m83_battle_halo_catalog.json') {
+  if (!extensionTasks.has(catalogUrl)) extensionTasks.set(catalogUrl, (async () => {
+    const response = await fetch(catalogUrl, {cache: 'no-cache'});
+    if (!response.ok) throw new Error('Không tải được tài nguyên vòng sáng của tank.');
+    return response.json();
+  })().catch(error => { extensionTasks.delete(catalogUrl); throw error; }));
+  return extensionTasks.get(catalogUrl);
+}
+
 /** Called after M7's asset preparation and awaited by the existing C552 gate. */
 export async function prepareM83BattleHalo(store, prepared, scene,
   {catalogUrl = './m83_battle_halo_catalog.json'} = {}) {
   if (!prepared?.supported) return prepared;
   const generation = store.sceneGeneration;
-  const response = await fetch(catalogUrl, {cache: 'no-cache', signal: store.abortController?.signal});
-  if (!response.ok) throw new Error('Không tải được tài nguyên vòng sáng của tank.');
-  const extension = await response.json();
+  const extension = await loadM83BattleHaloCatalog(catalogUrl);
   aborted(store, generation);
   if (extension.schemaVersion !== 1 || extension.consumer !== 'CTank/AutoCenterLoader'
       || extension.stageFps !== 24 || !extension.buffs?.[MASTER_BUFF])
@@ -45,7 +54,7 @@ export async function prepareM83BattleHalo(store, prepared, scene,
       throw new Error(`Tài nguyên vòng sáng ${id} không khớp dữ liệu gốc.`);
     row.resources = {...row.resources, szBuffSwf: resource};
   }
-  const readyBuffIds = [], missingBuffIds = [];
+  const readyBuffIds = [], missingBuffIds = [], loads = [];
   for (const id of required) {
     const resource = extension.buffs[id]?.resource;
     if (!resource) {
@@ -57,8 +66,12 @@ export async function prepareM83BattleHalo(store, prepared, scene,
     const asset = resource.derived.asset;
     store.pinnedUrls.add(asset.url);
     store.activeLogical.add(resource.logical);
-    await store.loadResource(resource, true); // M6 verifies the atlas SHA256.
-    aborted(store, generation);
+    loads.push({id, asset, task: store.loadResource(resource, true)}); // M6 verifies the atlas SHA256.
+  }
+  // All halos of the roster load in parallel; results keep `required` order.
+  await Promise.all(loads.map(load => load.task));
+  aborted(store, generation);
+  for (const {id, asset} of loads) {
     if (!store.image(asset)) throw new Error('Chưa giải mã được vòng sáng của tank.');
     (prepared.graphicsWarmUrls ||= []).push(asset.url);
     readyBuffIds.push(id);

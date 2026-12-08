@@ -1,4 +1,5 @@
 import {BattleAssets} from './battle_assets.js';
+import {hashVerified, loadAssetDelivery, markHashVerified, versionedUrl, webpVariant} from './asset_delivery.js';
 import {loadNativeGuildCatalog, mergeNativeGuildCatalog, guildSceneManifests} from './m88_guild_assets.js';
 import {loadPKCatalog, mergePKCatalog} from './m89_pk_maps.js';
 import {isBattleMap,loadModeCatalog,mergeModeCatalog} from './m810_modes.js';
@@ -122,6 +123,18 @@ async function runPool(tasks, limit) {
   }));
 }
 const SCENE_FETCH_CONCURRENCY = 6;
+// Effect atlases (buff/skill/scene-item SWF conversions, often 1-2 MB pages)
+// and sounds are only needed when something is cast, buffed or dropped. The
+// loading screen waits for map, tank, NPC and icon art only (~6 MB instead of
+// ~45 MB per scene); these follow in the background right after, and a draw
+// or sound that arrives first still loads its page/buffer on demand.
+const DEFERRED_LOGICAL = /\/swf\/(buff|skills?|sceneItem)\/|\.(mp3|ogg|wav)$/i;
+const BACKGROUND_FETCH_CONCURRENCY = 4;
+// Decoded images kept between battles (LRU, unpinned). The next scene reuses
+// tank parts, map art and effects already in memory instead of fetching,
+// hashing and decoding them again; the rest is trimmed oldest-first.
+const RETAINED_DECODED_BYTES = 384 * 1024 * 1024;
+export function deferredSceneLogical(name) { return DEFERRED_LOGICAL.test(String(name || '')); }
 
 function imageAssets(source, descriptor) {
   if (!source) return [];
@@ -180,6 +193,7 @@ export class M6Assets extends BattleAssets {
     this.prefetched = new Set(); this.prefetchQueue = []; this.prefetchActive = 0;
     this.activeLogical = new Set(); this.pending = 0;
     this.pinnedUrls = new Set(); this.frameIndex = 0; this.evictions = 0;
+    this.sceneTouched = new Set(); this.retainedHits = 0;
     this.reservedDecodedBytes = 0; this.imageMisses = 0; this.retryAt = new Map();
     this.abortController = new AbortController();
     this.catalogSha256 = null; this.catalogBytes = 0;
@@ -190,6 +204,20 @@ export class M6Assets extends BattleAssets {
     const generation = this.catalogGeneration;
     if (!this.catalogPromise) {
       this.catalogPromise = (async () => {
+        // Download every sidecar in parallel with the main catalog. Merges
+        // below still run one at a time in their original dependency order.
+        const early = {
+          guild: this.guildCatalogUrl ? loadNativeGuildCatalog(this.guildCatalogUrl) : null,
+          pk: this.pkCatalogUrl ? loadPKCatalog(this.pkCatalogUrl) : null,
+          mode: this.modeCatalogUrl ? loadModeCatalog(this.modeCatalogUrl) : null,
+          death: this.deathCatalogUrl ? loadDeathCatalog(this.deathCatalogUrl) : null,
+        };
+        for (const task of Object.values(early)) task?.catch(() => {});
+        if (!refresh) for (const task of [ // memoised per URL by their loaders
+          this.pveCatalogUrl && loadPveCatalog(this.pveCatalogUrl), this.tanksCatalogUrl && loadM81319Tanks(this.tanksCatalogUrl),
+          this.worldBossCatalogUrl && loadWorldBossCatalog(this.worldBossCatalogUrl), loadM81331Locale(), loadM81333Skins(),
+          loadM81333LacSkin(), loadM81334Skins(), loadM81335Skins(), loadM81336TimegoddessFx(), loadM81336MagnetoFx(),
+          loadM81338LevelLooks()]) task?.catch?.(() => {});
         const response = await fetch(this.catalogUrl, {cache: 'no-cache'});
         if (!response.ok) throw new Error('Không tải được danh mục tài nguyên trận.');
         const bytes = await response.arrayBuffer();
@@ -198,12 +226,12 @@ export class M6Assets extends BattleAssets {
         const sha256 = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
           .map(value => value.toString(16).padStart(2, '0')).join('');
         const rawCatalog = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
-        const guild = this.guildCatalogUrl ? await loadNativeGuildCatalog(this.guildCatalogUrl) : null;
+        const guild = early.guild ? await early.guild : null;
         if (guild) mergeNativeGuildCatalog(rawCatalog, guild.catalog, sha256);
-        const pk = this.pkCatalogUrl ? await loadPKCatalog(this.pkCatalogUrl) : null;
+        const pk = early.pk ? await early.pk : null;
         if (pk) mergePKCatalog(rawCatalog, pk.catalog, sha256);
-        if(this.modeCatalogUrl)mergeModeCatalog(rawCatalog,await loadModeCatalog(this.modeCatalogUrl),sha256);
-        if(this.deathCatalogUrl)mergeDeathCatalog(rawCatalog,await loadDeathCatalog(this.deathCatalogUrl),sha256);
+        if(early.mode)mergeModeCatalog(rawCatalog,await early.mode,sha256);
+        if(early.death)mergeDeathCatalog(rawCatalog,await early.death,sha256);
         const pve=this.pveCatalogUrl?await loadPveCatalog(this.pveCatalogUrl,{refresh}):null;
         if(pve)mergePveCatalog(rawCatalog,hydrateM6Catalog(pve.catalog),sha256);
         const tanks=this.tanksCatalogUrl?await loadM81319Tanks(this.tanksCatalogUrl,{refresh}):null;
@@ -268,20 +296,32 @@ export class M6Assets extends BattleAssets {
     const key = `${asset.url}:${asset.sha256}`;
     if (this.binaryTasks.has(key)) return this.binaryTasks.get(key);
     const signal = this.abortController.signal;
-    const requestUrl = `${asset.url}${asset.url.includes('?') ? '&' : '?'}v=${asset.sha256}`;
-    const task = (async () => {
+    const fetchVerified = async target => {
+      const requestUrl = versionedUrl(target.url, target.sha256);
       const response = await fetch(requestUrl, {cache: 'force-cache', signal});
       if (!response.ok) throw new Error(`Không tải được ${asset.logical || asset.url} (${response.status}).`);
       const data = await response.arrayBuffer();
+      // Same immutable URL already verified this session: skip a second SHA pass.
+      if (hashVerified(requestUrl, target.sha256)) return data;
       const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))]
         .map(value => value.toString(16).padStart(2, '0')).join('');
-      if (hash !== asset.sha256) {
+      if (hash !== target.sha256) {
         this.integrityFailures += 1;
-        this.recordMissing(asset, 'hash_mismatch');
+        if (!target.webp) this.recordMissing(asset, 'hash_mismatch');
         throw new Error(`Hash tài nguyên không khớp: ${asset.logical || asset.url}.`);
       }
-      this.integrityChecks += 1;
+      this.integrityChecks += 1; markHashVerified(requestUrl, target.sha256);
       return data;
+    };
+    const task = (async () => {
+      await loadAssetDelivery();
+      const variant = webpVariant(asset);
+      if (variant) {
+        // Smaller WebP twin of the same pixels; the PNG stays the fallback.
+        try { const data = await fetchVerified(variant); this.webpHits = (this.webpHits || 0) + 1; return data; }
+        catch (error) { if (error?.name === 'AbortError') throw error; this.webpFallbacks = (this.webpFallbacks || 0) + 1; }
+      }
+      return fetchVerified(asset);
     })();
     this.binaryTasks.set(key, task);
     try { return await task; }
@@ -292,7 +332,12 @@ export class M6Assets extends BattleAssets {
     if (!asset?.url) throw new Error('Ảnh chưa có đường dẫn đã đối chiếu.');
     const old = this.imageMeta.get(asset.url);
     if (old && old.sha256 !== asset.sha256) this.evictImage(asset.url);
-    if (this.images.has(asset.url)) return this.images.get(asset.url);
+    this.sceneTouched.add(asset.url);
+    if (this.images.has(asset.url)) {
+      const meta = this.imageMeta.get(asset.url); if (meta) meta.lastFrame = this.frameIndex;
+      this.retainedHits += meta?.retained ? 1 : 0; if (meta) meta.retained = false;
+      return this.images.get(asset.url);
+    }
     if (this.imageTasks.has(asset.url)) return this.imageTasks.get(asset.url);
     const generation = this.sceneGeneration;
     const task = (async () => {
@@ -488,11 +533,35 @@ export class M6Assets extends BattleAssets {
     }
     const logicals = selected.manifests.flatMap(item => item.logicalResources || []);
     logicals.push(...Object.values(catalog.modePresentation?.resources||{}).map(row=>row.logical).filter(Boolean));
-    await this.loadLogicalResources(logicals);
+    const critical = [], deferred = [];
+    for (const name of new Set(logicals)) (deferredSceneLogical(name) ? deferred : critical).push(name);
+    await this.loadLogicalResources(critical);
     this.loadDurationMs = performance.now() - begun;
+    // Subclasses that load more blocking art after this (M7 HUD, M8 halo)
+    // start the background set themselves once everything is ready.
+    if (this.deferUntilPrepared) this.deferredLogicals = deferred;
+    else this.loadDeferred(deferred);
     return {supported: true, map: selected.map, catalog, sceneId: scene.sceneId,
-      graphicsWarmUrls:[...this.images.keys()],
+      // Only this scene's art: images retained from earlier battles stay
+      // decoded but are not re-uploaded unless this scene asked for them.
+      graphicsWarmUrls:[...this.images.keys()].filter(url => this.sceneTouched.has(url)),
       message: 'Đã tải tài nguyên của bản đồ và đội hình; đang nhận snapshot trận.'};
+  }
+
+  /** Background effect/sound warm-up for the running scene; never fails it. */
+  loadDeferred(logicals = this.deferredLogicals || []) {
+    this.deferredLogicals = null;
+    const generation = this.sceneGeneration;
+    const resources = logicals.map(name => this.catalog.assets[name]).filter(resource => resource?.exists);
+    this.deferredPending = resources.length;
+    const task = runPool(resources.map(resource => async () => {
+      if (generation !== this.sceneGeneration) return;
+      this.activeLogical.add(resource.logical);
+      try { await this.loadResource(resource, false); } catch { /* recorded by loadResource */ }
+      finally { if (generation === this.sceneGeneration) this.deferredPending -= 1; }
+    }), BACKGROUND_FETCH_CONCURRENCY).catch(() => {});
+    this.deferredTask = task;
+    return task;
   }
 
   /** Waiting-room / tank-selection hint. Fetches and hash-checks the bytes a
@@ -503,6 +572,9 @@ export class M6Assets extends BattleAssets {
   async warmScene({mapId, characters = [], accountId = null} = {}) {
     const catalog = await this.loadCatalog();
     if (this.sceneId != null) return 0; // A scene is loading or running.
+    // A newer hint replaces the old one: drop pages it queued but never fetched.
+    for (const asset of this.prefetchQueue) this.prefetched.delete(`${asset.url}:${asset.sha256}`);
+    this.prefetchQueue = [];
     const map = catalog.maps?.[String(mapId)], assets = [];
     for (const resource of [map?.background, map?.sky].filter(Boolean)) {
       const source = this.source(resource);
@@ -517,7 +589,10 @@ export class M6Assets extends BattleAssets {
     let selected = null;
     try { if (accountId != null) selected = sceneDependencies(catalog, {mapId, characters}, accountId); }
     catch { selected = null; } // A hint only; prepareScene reports real problems.
-    for (const name of new Set((selected?.supported ? selected.manifests : []).flatMap(item => item.logicalResources || []))) {
+    const names = [...new Set((selected?.supported ? selected.manifests : []).flatMap(item => item.logicalResources || []))];
+    // What the loading screen waits for goes first; effects/sounds after.
+    names.sort((a, b) => deferredSceneLogical(a) - deferredSceneLogical(b));
+    for (const name of names) {
       const resource = catalog.assets?.[name], source = this.source(resource);
       if (!source?.exists) continue;
       if (/.(png|jpe?g|webp|mp3|ogg|wav)$/i.test(source.url || '')) { assets.push(source); continue; }
@@ -559,13 +634,23 @@ export class M6Assets extends BattleAssets {
   }
 
   releaseScene() {
-    this.sceneGeneration += 1; this.sceneId = null;
+    this.sceneGeneration += 1; this.sceneId = null; this.deferredLogicals = null;
     this.abortController.abort(); this.abortController = new AbortController();
-    for (const url of this.images.keys()) this.evictImage(url);
+    // Keep decoded images (unpinned) for the next battle, trimmed LRU-first.
+    const retained = [...this.imageMeta.entries()].sort((a, b) => a[1].lastFrame - b[1].lastFrame || a[1].loadedAt - b[1].loadedAt);
+    for (const [url] of retained) {
+      if (this.decodedBytes <= RETAINED_DECODED_BYTES) break;
+      this.evictImage(url);
+    }
+    for (const meta of this.imageMeta.values()) meta.retained = true;
+    // Textures belonged to the old surface; ask the next one to upload again.
+    for (const image of this.images.values()) this.onEvictImage(image);
+    this.sceneTouched = new Set();
     this.imageTasks.clear(); this.audioTasks.clear(); this.binaryTasks.clear(); this.runtimeTasks.clear();
     this.audio.clear(); this.audioBytes = 0; this.bytesLoaded = 0; this.activeLogical.clear();
     this.reservedDecodedBytes = 0; this.pending = 0;
-    this.pinnedUrls.clear(); this.retryAt.clear(); this.frameIndex = 0;
+    // frameIndex stays monotonic so retained images keep their LRU order.
+    this.pinnedUrls.clear(); this.retryAt.clear();
     // Queued (not yet fetched) pages belong to the old roster; in-flight ones
     // were aborted above. Fetched ones stay in the browser's HTTP cache.
     for (const asset of this.prefetchQueue) this.prefetched.delete(`${asset.url}:${asset.sha256}`);
@@ -586,6 +671,8 @@ export class M6Assets extends BattleAssets {
       sceneId: this.sceneId, sceneGeneration: this.sceneGeneration,
       activeLogicalResources: this.activeLogical.size, pending: this.pending, releases: this.releases,
       cacheEvictions: this.evictions, pageRequests: this.imageMisses,
+      retainedImages: [...this.imageMeta.values()].filter(meta => meta.retained).length, retainedHits: this.retainedHits,
+      webpHits: this.webpHits || 0, webpFallbacks: this.webpFallbacks || 0,
       reservedDecodedBytes: this.reservedDecodedBytes, pinnedImages: this.pinnedUrls.size};
   }
 }

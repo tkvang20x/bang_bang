@@ -1,9 +1,12 @@
 import {M7Assets} from './m7_assets.js';
+import {deliveryUrl,loadAssetDelivery,loadPortraitThumbs,portraitThumbnail,versionedUrl} from './asset_delivery.js';
+// Halo-less tiles up to this size show a static WebP thumbnail (no sprite sheet or SWF).
+const THUMBNAIL_MAX_SIZE=160;
 import {nativeHudFrames,nativeHudFrameGeometry} from './m7_robo_hud.js';
 import {element,assetImage} from './m8_ui_helpers.js';
 import {M82MenuAnimations} from './m82_menu_animation.js';
 import {nativeTankHalo,nativePortraitViewport} from './m83_tank_presentation.js';
-import {prepareM83BattleHalo} from './m83_battle_halo.js';
+import {prepareM83BattleHalo,loadM83BattleHaloCatalog} from './m83_battle_halo.js';
 import {registerHaloPresentation} from './m83_halo_registry.js';
 import {fitSelectionPreview,selectionHeadIsSheet} from './m8132_selection_preview.js';
 import {loadPveCatalog} from './m81314_assets.js';
@@ -37,9 +40,13 @@ export class M8BattleAssets extends M7Assets {
     const load={progress,seen:new Set(),done:new Set(),at:0};this.outsideLoad=load;
     progress({stage:'catalog',completed:null,total:null});
     try {
+      this.deferUntilPrepared=true;
+      loadM83BattleHaloCatalog().catch(()=>{}); // overlaps the scene download
       const result=await super.prepareScene(scene,accountId);
       await prepareM83BattleHalo(this,result,scene);
       if(this.outsideLoad===load)progress({stage:'interface',completed:load.done.size,total:load.seen.size});
+      // Effect atlases and sounds load after the loading screen's art is in.
+      if(this.deferredLogicals)this.loadDeferred();
       return result;
     } finally {if(this.outsideLoad===load)this.outsideLoad=null;}
   }
@@ -87,6 +94,8 @@ export class M8UIAssets {
       loadWorldBossCatalog(),loadM81331Locale(),loadM81333Skins(),loadM81333LacSkin(),loadM81334Skins(),
       loadM81335Skins(),loadM81335Icons(),loadM81338LevelLooks()])task.catch(()=>{});
     const haloRequest=fetch('./m812_halo_catalog.json',{cache:'no-cache'});haloRequest.catch(()=>{});
+    // WebP/versioned image URLs must be known before the first portrait is built.
+    const delivery=Promise.all([loadAssetDelivery(),loadPortraitThumbs()]);
     const names=['m8_ui_catalog','m8_garage_catalog','m8_crystal_catalog','m8_account_catalog',
       'm7_robo_ui_catalog','m3_asset_catalog','m81_panel_catalog','m82_shell_catalog','m82_animation_catalog',
       'm83_presentation_catalog','m83_chrome_catalog','m84_crystal_catalog','m84_panels_catalog','m84_flow_catalog','m85_tank_catalog',
@@ -102,6 +111,7 @@ export class M8UIAssets {
       }
       return response.json();
     }));
+    await delivery;
     [this.ui,this.garage,this.crystals,this.account,this.hud,this.m3,this.panels,this.shells,this.movies,this.presentation,this.chrome,this.crystalPresentation,this.accountPresentation,this.flowPresentation,this.tankPresentation,this.loadingPresentation,this.postmatchPresentation,this.pk]=data;
     registerHaloPresentation(this.presentation);
     this.modes=data.at(-1);
@@ -205,7 +215,7 @@ export class M8UIAssets {
   get(logical) {return this.resources.get(logical)||null;}
   preloadImages(keys) {
     return Promise.all(keys.filter(Boolean).map(key=>{
-      const asset=typeof key==='string'?this.get(key):key,url=asset?.stillUrl||asset?.url;
+      const asset=typeof key==='string'?this.get(key):key,url=asset?.stillUrl?deliveryUrl({url:asset.stillUrl}):asset?.url?deliveryUrl(asset):null;
       if(!url||!/\.(?:png|jpg|jpeg|webp)(?:$|[?#])/i.test(url))return null;
       if(!this.preloadedImages.has(url)){
         const image=new Image();image.decoding='async';image.src=url;
@@ -261,14 +271,23 @@ export class M8UIAssets {
     const content=element('span',null,'m8-portrait-content');
     content.style.transform=`scale(${size/200})`;host.append(content);
     const entries=[],movieHosts=[],begun=performance.now();
-    const makeSequence=(sequence,className,offset=[0,0])=>{
+    const thumb=this.portraitThumb(externalId);
+    // An equipped halo is always shown animated (room cards, profile, …), so
+    // those tiles keep the full portrait; only halo-less small tiles go static.
+    const halo=nativeTankHalo(this.presentation,tank||{},options);
+    if(thumb&&!halo&&size<=THUMBNAIL_MAX_SIZE&&options.thumbnail!==false){
+      // Small tile: one ~15 KB frame-0 WebP instead of a multi-MB animated
+      // sprite sheet (+ SWF player at 160px).
+      content.append(this.thumbImage(thumb));host.dataset.portraitThumb='true';
+      host.dispose=()=>{};return host;
+    }
+    const makeSequence=(sequence,className,offset=[0,0],{lazy=false}={})=>{
       const layer=element('span',null,className);
       Object.assign(layer.style,{position:'absolute',left:'0',top:'0',width:'200px',height:'200px'});
       const entry={host,content:layer,sequence,offset,layers:[],begun,lastTick:-1};entries.push(entry);
-      this.drawPortrait(entry,0);if(animate){this.animations.add(entry);this.schedule();}
+      if(!lazy){this.drawPortrait(entry,0);if(animate){this.animations.add(entry);this.schedule();}}
       return {layer,entry};
     };
-    const halo=nativeTankHalo(this.presentation,tank||{},options);
     if(halo){
       host.dataset.nativeHaloId=String(halo.itemId);
       const bottom=makeSequence(halo.bottom,'m83-halo-bottom',halo.bottomAnchor);
@@ -284,14 +303,24 @@ export class M8UIAssets {
     if(sequence) {
       const native=this.presentation?.portraits?.[String(externalId)];
       const viewport=animate&&(preferNative||native?.requiresNativeTimeline||sequence.mode==='independent-layers')?nativePortraitViewport(native):null;
-      const body=makeSequence(sequence,'m83-body-fallback',viewport?[0,0]:(portrait.bitmapOffset||[0,0]));
+      // With a native SWF movie and a thumbnail, the PNG sheet is fetched only
+      // if the fallback animation actually has to play (SWF failed/no slot);
+      // while the SWF loads the thumbnail is the placeholder.
+      const placeholder=viewport&&thumb?this.thumbImage(thumb,viewport):null;
+      const body=makeSequence(sequence,'m83-body-fallback',viewport?[0,0]:(portrait.bitmapOffset||[0,0]),{lazy:!!placeholder});
       if(viewport){
-        const fallback=element('span',null,'m83-native-body-fallback');fallback.append(body.layer);
+        const fallback=element('span',null,'m83-native-body-fallback');
+        if(placeholder){fallback.append(placeholder);body.layer.hidden=true;}
+        fallback.append(body.layer);
         Object.assign(body.layer.style,{left:`${viewport.fallbackLeft}px`,top:`${viewport.fallbackTop}px`});
         const movie=this.menuAnimations.image(native,'','m83-native-body',{
           animate:true,nativePriority:preferNative?100:90,fallbackElement:fallback,onFallbackState:playing=>{
             if(playing&&animate)this.animations.add(body.entry);else this.animations.delete(body.entry);
-            if(!playing)this.drawPortrait(body.entry,0);this.schedule();
+            if(placeholder){
+              placeholder.hidden=playing;body.layer.hidden=!playing;
+              if(playing)this.drawPortrait(body.entry,performance.now()-body.entry.begun);
+            }else if(!playing)this.drawPortrait(body.entry,0);
+            this.schedule();
           }});
         Object.assign(movie.style,{position:'absolute',left:`${viewport.left}px`,top:`${viewport.top}px`,
           width:`${viewport.width}px`,height:`${viewport.height}px`});
@@ -307,6 +336,17 @@ export class M8UIAssets {
     if(halo&&!haloBehindBody){const surface=makeSequence(halo.surface,'m83-halo-surface',halo.surfaceAnchor);content.append(surface.layer);}
     host.dispose=()=>{for(const entry of entries)this.animations.delete(entry);for(const movie of movieHosts)this.menuAnimations.release(movie);};
     return host;
+  }
+  portraitThumb(externalId) {
+    return portraitThumbnail(this.hud,externalId,{nativeHudFrames,nativeHudFrameGeometry});
+  }
+  /** Thumbnail <img> in 200px portrait space, optionally relative to a viewport. */
+  thumbImage(thumb,viewport=null) {
+    const image=element('img',null,'m8-portrait-thumb');image.alt='';image.draggable=false;image.decoding='async';
+    image.src=versionedUrl(thumb.url,thumb.sha256);
+    Object.assign(image.style,{position:'absolute',left:`${thumb.left-(viewport?.left||0)}px`,top:`${thumb.top-(viewport?.top||0)}px`,
+      width:`${thumb.width}px`,height:`${thumb.height}px`,maxWidth:'none',maxHeight:'none',pointerEvents:'none'});
+    return image;
   }
   drawPortrait(entry,elapsed) {
     const samples=nativeHudFrames(entry.sequence,elapsed,true);

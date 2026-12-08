@@ -1,3 +1,4 @@
+import {deliveryUrl} from './asset_delivery.js';
 import {NATIVE_KEYCAPS} from './m81_native_keycaps.js';
 import {cooldownView} from './combat_state.js';
 import {selfKdaView} from './team_hud_state.js';
@@ -198,7 +199,8 @@ export function nativeHudFrameGeometry(sample, offset = [0, 0]) {
   if (!sample?.frame) return null;
   const {frame, asset} = sample;
   const scale = Number(sample.rasterScale) > 0 ? Number(sample.rasterScale) : 1;
-  const url = asset?.url || frame.url;
+  // Versioned (and WebP when available) URL: one cache entry with the loaders.
+  const url = asset?.url ? deliveryUrl(asset) : frame.url;
   if (!url || (scale !== 1 && !(asset?.width > 0 && asset?.height > 0))) return null;
   return {url, rasterScale: scale,
     width: finite(frame.nativeW) ? Number(frame.nativeW) : frame.w / scale,
@@ -411,7 +413,8 @@ export class RoboHud {
     const usable = asset?.url && asset.status !== 'missing' && !String(asset.url).endsWith('.swf');
     node.hidden = !usable;
     if (!usable) { if (name && typeof name === 'string') this.missing.add(name); return null; }
-    if (node.getAttribute('src') !== asset.url) node.src = asset.url;
+    const src = deliveryUrl(asset);
+    if (node.getAttribute('src') !== src) node.src = src;
     if (dimensions && finite(asset.width) && finite(asset.height)) {
       node.width = asset.width; node.height = asset.height;
     }

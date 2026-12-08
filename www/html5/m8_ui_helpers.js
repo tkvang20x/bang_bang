@@ -1,4 +1,5 @@
 // Small DOM helpers. Native/user text is always textContent, never HTML.
+import {deliveryUrl} from './asset_delivery.js';
 export const numberText = value => Number.isFinite(Number(value)) ? Number(value).toLocaleString('vi-VN') : '—';
 export function nativeText(value) {
   return String(value ?? '').replace(/#ENTER#/g, '\n').replace(/#COLOR_[0-9a-fA-F]+_/g, '')
@@ -21,7 +22,7 @@ export function actionButton(text, handler, {disabled = false, className = '', t
 export function assetImage(asset, alt = '', className = '') {
   const node = element('img', null, className); node.alt = alt; node.draggable = false;
   node.decoding = 'async';
-  if (asset?.url && !/\.swf(?:$|[?#])/i.test(asset.url)) node.src = asset.url;
+  if (asset?.url && !/\.swf(?:$|[?#])/i.test(asset.url)) node.src = deliveryUrl(asset);
   else { node.hidden = true; node.dataset.assetMissing = 'true'; }
   return node;
 }

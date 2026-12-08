@@ -1,4 +1,5 @@
 import {assetImage,element} from './m8_ui_helpers.js';
+import {deliveryUrl} from './asset_delivery.js';
 import {M82OriginalMenuMovie} from './m82_swf_player.js';
 
 /** Movie roots without animated children use lossless browser image playback.
@@ -53,7 +54,9 @@ export class M82MenuAnimations {
     return this.enabled&&item.animate&&item.visible&&!globalThis.document?.hidden&&!this.motion?.matches&&item.host.isConnected;
   }
   showImage(item,animate=false) {
-    const source=menuMovieSource(item.asset,{animate});const url=source?.url||'';
+    const source=menuMovieSource(item.asset,{animate});
+    // A still frame is its own file (no catalog hash): match by path only.
+    const url=!source?.url?'':source.url===item.asset.url?deliveryUrl(item.asset):deliveryUrl({url:source.url});
     if(!item.fallbackElement&&item.image.getAttribute('src')!==url)item.image.src=url;
     item.image.style.visibility='';
     item.host.dataset.animationPlaying=String(animate&&Boolean(item.asset.fallbackAnimation??item.asset.animation));

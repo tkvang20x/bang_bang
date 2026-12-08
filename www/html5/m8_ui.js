@@ -440,7 +440,12 @@ export class M8UI {
     const key=JSON.stringify([mapId,characters]);if(!mapId||key===this.battleWarmKey)return;this.battleWarmKey=key;
     const store=this.getBattleView?.()?.store;if(!store?.warmOutside)return;
     const start=()=>{if(this.battleWarmKey===key)store.warmOutside({mapId,characters,accountId:this.state?.accountId});};
-    if(typeof requestIdleCallback==='function')requestIdleCallback(start,{timeout:2000});else setTimeout(start,300);
+    // Debounced: clicking through tanks must not queue every passed-over roster.
+    clearTimeout(this.battleWarmTimer);
+    this.battleWarmTimer=setTimeout(()=>{
+      if(this.battleWarmKey!==key)return;
+      if(typeof requestIdleCallback==='function')requestIdleCallback(start,{timeout:2000});else start();
+    },1000);
   }
   buildSelection() {
     this.content.append(this.art('selection.background',-8,-8));
